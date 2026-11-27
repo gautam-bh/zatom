@@ -121,6 +121,38 @@ rho 0.37 and systematically more "metallic" calls, is in `docs/plans/diag/eval_s
 Metallic (<0.1 eV) 47.1%, median 0.27 eV. Within +-0.25 eV of 0.5 / 1 / 2 / 3 / 4 eV:
 7.2 / 6.3 / 6.1 / 5.0 / 3.1%. At or above 3 eV: 16.3%; at or above 4 eV: 8.0%.
 
+## Guidance sweep at 3 and 4 eV (2026-11-27)
+
+`sweep_cfg5/7/10` hold 100 structures per target per scale, from `last.ckpt` with seed 42, so they
+are paired with `last_cfg3` (200 per target) and `last_cfg1`. The table shows relaxed survivors
+scored by ALIGNN. "Hits" are valid, unique, novel structures within 0.5 eV of target per 100
+generated.
+
+| target | guidance | valid | survivors | mean pred | median pred | metallic | within 0.5 eV | metastable | hits / 100 |
+|---|---|---|---|---|---|---|---|---|---|
+| 3 eV | 3 | 32% | 50 (of 200) | 1.48 | 0.99 | 14% | 16% | 28% | 4.0 |
+| 3 eV | 5 | 23% | 22 | 1.75 | 1.66 | 5% | 5% | 14% | 1.0 |
+| 3 eV | 7 | 13% | 12 | 1.70 | 1.29 | 0% | 25% | 17% | 3.0 |
+| 3 eV | 10 | 18% | 17 | 1.28 | 0.91 | 0% | 18% | 12% | 3.0 |
+| 4 eV | 1 | 37% | 30 | 1.25 | 0.74 | 20% | 3% | 37% | 1.0 |
+| 4 eV | 3 | 29% | 52 (of 200) | 2.21 | 2.03 | 6% | 13% | 31% | 3.5 |
+| 4 eV | 5 | 20% | 18 | 2.52 | 2.13 | 0% | 11% | 50% | 2.0 |
+| 4 eV | 7 | 11% | 11 | 2.23 | 1.52 | 0% | 18% | 36% | 2.0 |
+| 4 eV | 10 | 3% | 3 | 3.91 | 4.59 | 0% | 0% | 33% | 0.0 |
+
+MEGNet shows the same trends (e.g. 4 eV mean 2.24 / 2.76 / 3.13 at scales 3 / 5 / 7).
+
+- **Stronger guidance does not buy accuracy.** Above scale 3, validity falls steeply (4 eV: 29% ->
+  20% -> 11% -> 3%). Mean predicted gaps rise only slightly and noisily, and survivor counts become
+  too small to trust.
+- **Scale 3 gives the most on-target structures per sample** (4.0 at 3 eV, 3.5 at 4 eV per 100
+  generated). Every higher scale is at or below that.
+- High guidance does remove metallic outputs (0% at scale >= 7). It pushes away from metals, not
+  toward the target.
+- So the high-target shortfall is a limit of what the model learned, not of how hard we steer it.
+  The fixes are in training (longer runs, a bigger band gap embedder or LoRA rank, oversampling
+  wide-gap structures), not sampling. Keep guidance at 3.
+
 ## Bugs found and fixed while evaluating (commit after this doc)
 
 - `compute_ehull.py` applied MP2020 corrections to CHGNet energies, which already include them.
@@ -150,8 +182,7 @@ Metallic (<0.1 eV) 47.1%, median 0.27 eV. Within +-0.25 eV of 0.5 / 1 / 2 / 3 / 
 
 ## Suggested next steps
 
-1. Sweep guidance (e.g. 3, 5, 7) at 3-4 eV targets. It is cheap (login GPU, ~1 h per 1000 samples)
-   and shows whether higher scales buy accuracy for validity.
+1. (Done: guidance sweep above. Higher scales do not help; keep 3.)
 2. To fix the high-target shortfall:
    - longer training (the loss was still drifting down);
    - a larger band gap embedder or LoRA rank;

@@ -20,6 +20,9 @@ SETS = [  # (dir, description)
     ("last_uncond", "fine-tuned, uncond (NaN gap), dataset-label guidance 3.0"),
     ("last_cfg1", "fine-tuned, targets 0.5/4 eV, no guidance (scale 1.0)"),
     ("last_cfg3", "fine-tuned, targets 0.5-4 eV, guidance 3.0"),
+    ("sweep_cfg5", "fine-tuned, targets 3/4 eV, guidance 5.0"),
+    ("sweep_cfg7", "fine-tuned, targets 3/4 eV, guidance 7.0"),
+    ("sweep_cfg10", "fine-tuned, targets 3/4 eV, guidance 10.0"),
 ]
 
 

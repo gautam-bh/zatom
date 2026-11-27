@@ -8,6 +8,9 @@
 | last_uncond: fine-tuned, uncond (NaN gap), dataset-label guidance 3.0 | 200 | 44.5% | 100.0% | 71.9% | 70.8% | 55/64 | 7.8% | 40.6% | +0.127 | 13.0% |
 | last_cfg1: fine-tuned, targets 0.5/4 eV, no guidance (scale 1.0) | 200 | 41.0% | 100.0% | 74.4% | 72.0% | 56/61 | 4.9% | 37.7% | +0.139 | 11.5% |
 | last_cfg3: fine-tuned, targets 0.5-4 eV, guidance 3.0 | 1000 | 34.8% | 100.0% | 80.5% | 75.0% | 249/280 | 6.8% | 36.8% | +0.146 | 10.3% |
+| sweep_cfg5: fine-tuned, targets 3/4 eV, guidance 5.0 | 200 | 21.5% | 97.7% | 95.2% | 92.9% | 30/40 | 2.5% | 30.0% | +0.333 | 6.0% |
+| sweep_cfg7: fine-tuned, targets 3/4 eV, guidance 7.0 | 200 | 12.0% | 100.0% | 95.8% | 91.7% | 16/23 | 8.7% | 26.1% | +0.235 | 3.0% |
+| sweep_cfg10: fine-tuned, targets 3/4 eV, guidance 10.0 | 200 | 10.5% | 100.0% | 95.2% | 95.2% | 8/20 | 5.0% | 15.0% | +1.088 | 1.5% |
 
 Stable/metastable rates are over relaxed survivors (valid, unique, novel vs matbench); S.U.N. is over all generated structures. E_hull: CHGNet energy, no MP2020 correction.
 
@@ -28,6 +31,15 @@ Stable/metastable rates are over relaxed survivors (valid, unique, novel vs matb
 | last_cfg3 | 3 | 50 | 1.48 | 0.99 | 14.0% | 16.0% | 1.82 |
 | last_cfg3 | 4 | 52 | 2.21 | 2.03 | 5.8% | 13.5% | 2.08 |
 | last_cfg3 | all (Spearman target vs pred) | 280 | | | | | rho = 0.40 |
+| sweep_cfg5 | 3 | 22 | 1.75 | 1.66 | 4.5% | 4.5% | 1.66 |
+| sweep_cfg5 | 4 | 18 | 2.52 | 2.13 | 0.0% | 11.1% | 1.94 |
+| sweep_cfg5 | all (Spearman target vs pred) | 40 | | | | | rho = 0.26 |
+| sweep_cfg7 | 3 | 12 | 1.70 | 1.29 | 0.0% | 25.0% | 1.51 |
+| sweep_cfg7 | 4 | 11 | 2.23 | 1.52 | 0.0% | 18.2% | 1.97 |
+| sweep_cfg7 | all (Spearman target vs pred) | 23 | | | | | rho = 0.17 |
+| sweep_cfg10 | 3 | 17 | 1.28 | 0.91 | 0.0% | 17.6% | 1.82 |
+| sweep_cfg10 | 4 | 3 | 3.91 | 4.59 | 0.0% | 0.0% | 0.99 |
+| sweep_cfg10 | all (Spearman target vs pred) | 20 | | | | | rho = 0.55 |
 
 ## Band gap of relaxed survivors: MEGNet (MP-2019.4.1 mfi, PBE)
 
@@ -46,4 +58,13 @@ Stable/metastable rates are over relaxed survivors (valid, unique, novel vs matb
 | last_cfg3 | 3 | 50 | 1.41 | 1.04 | 26.0% | 18.0% | 1.77 |
 | last_cfg3 | 4 | 52 | 2.24 | 2.26 | 17.3% | 9.6% | 2.05 |
 | last_cfg3 | all (Spearman target vs pred) | 280 | | | | | rho = 0.37 |
+| sweep_cfg5 | 3 | 22 | 1.88 | 1.81 | 13.6% | 22.7% | 1.49 |
+| sweep_cfg5 | 4 | 18 | 2.76 | 2.57 | 5.6% | 5.6% | 1.77 |
+| sweep_cfg5 | all (Spearman target vs pred) | 40 | | | | | rho = 0.26 |
+| sweep_cfg7 | 3 | 12 | 2.08 | 2.33 | 0.0% | 25.0% | 1.02 |
+| sweep_cfg7 | 4 | 11 | 3.13 | 3.46 | 0.0% | 18.2% | 1.31 |
+| sweep_cfg7 | all (Spearman target vs pred) | 23 | | | | | rho = 0.37 |
+| sweep_cfg10 | 3 | 17 | 1.62 | 1.31 | 23.5% | 23.5% | 1.63 |
+| sweep_cfg10 | 4 | 3 | 3.94 | 4.12 | 0.0% | 100.0% | 0.23 |
+| sweep_cfg10 | all (Spearman target vs pred) | 20 | | | | | rho = 0.57 |
 

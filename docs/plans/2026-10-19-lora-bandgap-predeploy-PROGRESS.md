@@ -243,3 +243,54 @@ User approved implementing the whole plan (§4 order), running what can run loca
   Niggli data + held-out val + timed ckpts): PASS. Waited 43 min, ran 4m52s; peak 47853 MiB/GPU (unchanged).
   Compared with job 61064951 (raw cells, val = train): val_matbench/loss 7.95 -> 4.99, val lengths
   4.22 -> 1.38, test lengths 14.10 -> 1.90. W&B run smoke6orxh9.
+
+## Full run (job 61141896, f8b08bd, overrun on m5008_g): COMPLETED 2026-11-21
+
+- Submitted 2026-11-11 02:21; pending ~6 days (maintenance, then priority). Overrun GPU jobs asking for
+  >2 h almost never started (9 of ~1400 in Nov 12-15), so TimeMin was lowered 2 h -> 1 h on the queued
+  job (`scontrol update`); it started 2026-11-17 01:08 PST. Backfill then shrank its TimeLimit to 1:19,
+  which persisted across requeues. The launcher's `--time-min` is now 01:00:00.
+- Ran as 15 pieces (14 self-requeues via USR1), Nov 17 01:08 -> Nov 21 01:03 PST. Every piece resumed
+  the newest timed step ckpt (up to 20 min lost per piece), same run identity and W&B run (pqxywuca).
+  Full 11 h max_time used: 2978 steps, epochs 0-18; exit status 0. Best/last copied to
+  /global/cfs/cdirs/m5008/gautama/zatom_checkpoints/finetune_fm/lora_bandgap_arch-tft_160M_2026-11-17_01-08-33/.
+- val_matbench/loss 2.10 (epoch 0) -> best 1.40 (epoch 16, `lora-bandgap-epoch@16-step@2686.ckpt`).
+  atom types 0.51 -> 0.29, frac coords 0.45 -> 0.39, angles 0.24 -> 0.18, all steady. lengths flipped
+  between ~0.6 and ~1.3, including on reruns of the same step after a requeue.
+- Test (best ckpt, 21223 structures): loss 2.69, lengths 1.81 (val 0.52); other terms match val.
+  In-loop sampling (40 samples): comp valid 0.725, struct valid 0.60, valid 0.525.
+
+### Lengths loss: large cells, not the model (docs/plans/diag/rescore_ckpt.py, rescore_ckpt.log)
+
+Fixed-seed replay of `evaluation_step` (eval-mode forward, mean of per-batch means), 3 seeds, full val
+(4244) and test (21223), best (step 2686) and last (step 2978):
+
+| ckpt | split | lengths, seeds 0/1/2 | lengths without max-scaled-length >10 cells |
+|---|---|---|---|
+| best | val | 0.56 / 0.99 / 1.23 | 0.50 / 0.49 / 0.53 |
+| best | test | 2.58 / 1.41 / 1.63 | 0.50 / 0.51 / 0.51 |
+| last | val | 0.56 / 1.00 / 1.24 | 0.50 / 0.50 / 0.54 |
+| last | test | 2.59 / 1.42 / 1.64 | 0.51 / 0.52 / 0.52 |
+
+- Same weights and structures, different t draws: lengths moves 2x on val and ~1.8x on test. Without the
+  ~1.3% of cells with max scaled length >10 (49 in val, 276 in test; same share in train) it is ~0.50-0.54
+  everywhere, val and test alike.
+- A large cell that draws t >= 0.9 (time weight capped at 100) dominates: one structure contributed a
+  weighted loss of 1858-2992 on val (+0.4-0.7 to the mean) and up to 18329 on test (err2 ~183, i.e. a
+  scaled length off by ~13). The top 5 structures carry 47-64% of the loss on most passes.
+- So the val/test gap and the epoch-to-epoch flips are evaluation variance from a few giant cells. The
+  model generalizes (other terms identical on val and test) but is genuinely poor on very large cells.
+- Best vs last are indistinguishable (all terms within ~0.01-0.02); "best" was a lucky val draw. Use
+  either; last is the natural choice. Checkpoint selection on val_matbench/loss is unreliable as is:
+  for future runs, monitor a fixed-seed or trimmed metric, or exclude/clip giant cells from the monitor.
+
+### Eval pipeline (scripts/eval_bandgap), tested on the smoke ckpt and the best ckpt
+
+- Fixed: generate_conditional.py called `configure_model()` (needs a Trainer) and never set
+  `max_num_nodes` (set only in `forward`); sun_filter.py lacked the alloy and >1e7 oxidation-state guards
+  of zatom.eval.crystal.smact_validity (hung >10 min on a 10-element composition) and assumed the old
+  2-tuple PyG file layout; compute_ehull.py's figshare link pointed at MPtrj (hull: article 22715158,
+  file 48241624; the download contains the 2024-08-07 hull).
+- Stages 1-3 and 6 (prepare/collect) run. Best ckpt, 40 structures at 0.5/3.0 eV: comp valid 0.675,
+  struct valid 0.50, valid 0.35, 10 survivors. Stage 4 (unpickling the downloaded hull) and stage 5
+  (`matgl` not installed anywhere) still need the user's go-ahead.

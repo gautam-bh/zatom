@@ -1,0 +1,20 @@
+/opt/conda/lib/python3.10/site-packages/torch/cuda/__init__.py:63: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.
+  import pynvml  # type: ignore[import]
+Type checking is disabled.
+Debugging is disabled.
+
+=== best: lora-bandgap-epoch@16-step@2686.ckpt (step 2686) ===
+val  seed 0: loss 1.4347 | atom 0.3135 frac 0.3809 len 0.5573 ang 0.1831 || n=4244 per-sample len mean 0.5591, w/o max-len>10 cells 0.4974; top-5 samples carry 10.7%, top-1% 22.2%; big cells 49, of which at t>=0.9: 8 (max weighted 108)
+val  seed 1: loss 1.8558 | atom 0.3021 frac 0.3853 len 0.9946 ang 0.1738 || n=4244 per-sample len mean 1.0100, w/o max-len>10 cells 0.4866; top-5 samples carry 48.9%, top-1% 57.1%; big cells 49, of which at t>=0.9: 5 (max weighted 1858)
+val  seed 2: loss 2.1206 | atom 0.3075 frac 0.3951 len 1.2316 ang 0.1864 || n=4244 per-sample len mean 1.2508, w/o max-len>10 cells 0.5264; top-5 samples carry 58.6%, top-1% 63.9%; big cells 49, of which at t>=0.9: 11 (max weighted 2992)
+test seed 0: loss 3.4527 | atom 0.2993 frac 0.3935 len 2.5790 ang 0.1808 || n=21223 per-sample len mean 2.5814, w/o max-len>10 cells 0.5014; top-5 samples carry 64.1%, top-1% 82.6%; big cells 276, of which at t>=0.9: 47 (max weighted 18329)
+test seed 1: loss 2.2828 | atom 0.3000 frac 0.3929 len 1.4085 ang 0.1813 || n=21223 per-sample len mean 1.4098, w/o max-len>10 cells 0.5123; top-5 samples carry 47.0%, top-1% 67.9%; big cells 276, of which at t>=0.9: 37 (max weighted 8881)
+test seed 2: loss 2.5032 | atom 0.2987 frac 0.3927 len 1.6277 ang 0.1841 || n=21223 per-sample len mean 1.6292, w/o max-len>10 cells 0.5087; top-5 samples carry 52.6%, top-1% 72.4%; big cells 276, of which at t>=0.9: 50 (max weighted 9641)
+
+=== last: last.ckpt (step 2978) ===
+val  seed 0: loss 1.4350 | atom 0.3124 frac 0.3802 len 0.5610 ang 0.1814 || n=4244 per-sample len mean 0.5628, w/o max-len>10 cells 0.5016; top-5 samples carry 10.4%, top-1% 21.7%; big cells 49, of which at t>=0.9: 8 (max weighted 108)
+val  seed 1: loss 1.8622 | atom 0.3027 frac 0.3843 len 0.9998 ang 0.1752 || n=4244 per-sample len mean 1.0122, w/o max-len>10 cells 0.4953; top-5 samples carry 48.8%, top-1% 56.3%; big cells 49, of which at t>=0.9: 5 (max weighted 1861)
+val  seed 2: loss 2.1285 | atom 0.3062 frac 0.3946 len 1.2445 ang 0.1833 || n=4244 per-sample len mean 1.2649, w/o max-len>10 cells 0.5420; top-5 samples carry 57.9%, top-1% 63.2%; big cells 49, of which at t>=0.9: 11 (max weighted 2996)
+test seed 0: loss 3.4621 | atom 0.2977 frac 0.3928 len 2.5915 ang 0.1801 || n=21223 per-sample len mean 2.5939, w/o max-len>10 cells 0.5125; top-5 samples carry 63.8%, top-1% 82.3%; big cells 276, of which at t>=0.9: 47 (max weighted 18340)
+test seed 1: loss 2.2884 | atom 0.2980 frac 0.3922 len 1.4180 ang 0.1802 || n=21223 per-sample len mean 1.4193, w/o max-len>10 cells 0.5210; top-5 samples carry 46.7%, top-1% 67.5%; big cells 276, of which at t>=0.9: 37 (max weighted 8888)
+test seed 2: loss 2.5142 | atom 0.2963 frac 0.3920 len 1.6420 ang 0.1839 || n=21223 per-sample len mean 1.6435, w/o max-len>10 cells 0.5209; top-5 samples carry 52.2%, top-1% 71.9%; big cells 276, of which at t>=0.9: 50 (max weighted 9647)

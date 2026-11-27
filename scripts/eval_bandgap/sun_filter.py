@@ -63,6 +63,14 @@ def smact_validity(comp: Composition, use_pauling_test: bool = True) -> bool:
     electronegs = [el.pauling_eneg for el in smact_elems]
     ox_combos = [el.oxidation_states for el in smact_elems]
 
+    # Same guards as zatom.eval.crystal.smact_validity: all-metal compositions are alloys
+    # (valid), and an intractable oxidation-state product (> 1e7 combinations, e.g. a
+    # 10-element composition, which hung this loop for 10+ minutes) counts as invalid.
+    if all(el in smact.metals for el in elem_symbols):
+        return True
+    if np.prod([len(o) for o in ox_combos], dtype=float) > 1e7:
+        return False
+
     for ox_states in itertools.product(*ox_combos):
         stoichs = [(c,) for c in count]
         cn_e, cn_r = smact.neutral_ratios(ox_states, stoichs=stoichs, threshold=int(max(count)))
@@ -97,19 +105,22 @@ def load_reference_by_formula(paths, formulas_needed):
 
     ref = defaultdict(list)
     for path in paths:
-        data, slices = torch.load(path, map_location="cpu", weights_only=False)  # nosec
+        # Current PyG saves InMemoryDataset files as (data_dict, slices, data_cls), not (data, slices)
+        loaded = torch.load(path, map_location="cpu", weights_only=False)  # nosec
+        data, slices = loaded[0], loaded[1]
+        get = (lambda k: data[k]) if isinstance(data, dict) else (lambda k: getattr(data, k))
         n = len(slices["lengths"]) - 1
         at_sl = slices["atom_types"]
         fc_sl = slices["frac_coords"]
         for i in tqdm(range(n), desc=f"Reference {Path(path).name}"):
-            atom_types = data.atom_types[at_sl[i]: at_sl[i + 1]].numpy()
+            atom_types = get("atom_types")[at_sl[i]: at_sl[i + 1]].numpy()
             comp = Composition({int(z): int(c) for z, c in zip(*np.unique(atom_types, return_counts=True))})
             formula = comp.reduced_formula
             if formula not in formulas_needed:
                 continue
-            frac = data.frac_coords[fc_sl[i]: fc_sl[i + 1]].numpy()
-            lengths = data.lengths[i].flatten().numpy()
-            angles = data.angles[i].flatten().numpy()
+            frac = get("frac_coords")[fc_sl[i]: fc_sl[i + 1]].numpy()
+            lengths = get("lengths")[i].flatten().numpy()
+            angles = get("angles")[i].flatten().numpy()
             try:
                 ref[formula].append(
                     Structure(

@@ -73,7 +73,8 @@ def build_model(args):
             cfg.model.datasets[dataset].pop("_target_", None)
 
     model = instantiate(cfg.model)
-    model.configure_model()
+    # No `model.configure_model()`: it needs an attached Trainer and only does trainer-side
+    # setup (FSDP ignored modules, compile, W&B gradient logging), none of which sampling uses.
 
     ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=False)  # nosec
     missing, unexpected = model.load_state_dict(ckpt["state_dict"], strict=False)
@@ -81,6 +82,16 @@ def build_model(args):
         print(f"WARNING: {len(missing)} missing keys (first 5): {missing[:5]}")
     if unexpected:
         print(f"WARNING: {len(unexpected)} unexpected keys (first 5): {unexpected[:5]}")
+
+    # `max_num_nodes` (the padded length) is normally set inside `forward`, which sampling never
+    # calls, so `sample_and_decode` would fail with AttributeError. Mirror `forward` here.
+    model.max_num_nodes = max(
+        len(model.num_nodes_bincount[dataset]) - 1
+        for dataset, dataset_cfg in model.hparams.datasets.items()
+        if dataset_cfg.proportion > 0.0
+    )
+    if getattr(model.model, "jvp_attn", False):
+        model.max_num_nodes = 1 << (max(model.max_num_nodes, 32) - 1).bit_length()
 
     model = model.to(args.device)
     model.eval()

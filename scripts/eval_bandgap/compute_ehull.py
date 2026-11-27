@@ -6,8 +6,8 @@ hull energies were corrected, per matbench-discovery's CHGNet evaluation), and
 computes e_above_hull against the Materials Project convex hull.
 
 The hull reference is FlowMM's PatchedPhaseDiagram pickle. Download it once
-(https://figshare.com/articles/dataset/23713842, file 2023-02-07-ppd-mp.pkl.gz,
-from matbench-discovery) into forks/flowmm/mp_02072023/ — that directory
+(matbench-discovery data files, https://figshare.com/articles/dataset/22715158,
+file 2023-02-07-ppd-mp.pkl.gz: https://ndownloader.figshare.com/files/48241624) into forks/flowmm/mp_02072023/ — that directory
 currently only holds a .gitkeep.
 
 Run inside the zatom container (CPU is fine):

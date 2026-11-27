@@ -10,7 +10,7 @@
 #SBATCH --gpus-per-node=4                                      # use all 4 A100 GPUs on the node
 #SBATCH --ntasks-per-node=4                                    # NOTE: this needs to match Lightning's `Trainer(devices=...)`
 #SBATCH --time=18:00:00                                        # wall-clock ceiling with slack; actual usage is capped at ~11 node-hours via `trainer.max_time` below
-#SBATCH --time-min=02:00:00                                    # required by overrun; SLURM may grant anything from this up to --time
+#SBATCH --time-min=01:00:00                                    # required by overrun; SLURM may grant anything from this up to --time. 1 h, not 2 h: in Nov 2026 overrun GPU jobs needing >2 h almost never started (job 61141896 ran as 15 x ~1 h pieces)
 #SBATCH --requeue                                              # requeue (same job id) after preemption; see lora_bandgap_requeue.sh
 #SBATCH --signal=B:USR1@180                                    # warn the batch shell 3 min before the time limit, so it requeues itself
 #SBATCH --open-mode=append                                     # a requeued job reuses the job id; append instead of truncating its logs

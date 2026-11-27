@@ -52,3 +52,19 @@ sbatch $OUT/dft/run_vasp_array.sh
 python scripts/eval_bandgap/dft_validate.py collect --dft-root $OUT/dft \
     --ml-manifest $OUT/manifest_bandgap.csv
 ```
+
+## Gotchas (found 2026-11-27; details in docs/plans/2026-11-26-lora-bandgap-eval-RESULTS.md)
+
+- **Guidance semantics.** With `--cfg-scale` > 0 the unconditional half nulls both the band gap and
+  the dataset label. Scale 1.0 is plain conditional sampling; scale 0 turns the doubled pass off.
+  `--targets nan` gives the null band gap (zero embedding), so a truly unconditional, unguided run is
+  `--targets nan --cfg-scale 0`.
+- **Pretrained checkpoints** load into the LoRA model after a key rename (`<proj>.weight` ->
+  `<proj>.linear.weight`). The script now does it and fails loudly on any other missing key.
+- **Stage 4:** no MP2020 corrections for CHGNet energies (they already include them). `--mp2020`
+  opts in for an MLFF that predicts raw energies.
+- **Stage 5:** prefer `--backend alignn`. MEGNet badly mispredicts some simple insulators (MgO:
+  0.31 eV vs ~4.5). The env recipes for both are in `predict_bandgap.py`'s docstring.
+- **Compare like with like.** Sample the base model at matbench sizes (the default) as well as MP20
+  sizes (`--num-nodes-file data/mp_20/num_nodes.pt`). Validity drops from ~88% to ~45% with cell
+  size alone.

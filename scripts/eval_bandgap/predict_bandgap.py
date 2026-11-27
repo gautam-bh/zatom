@@ -4,12 +4,19 @@ Predicts the band gap of each (relaxed) generated structure with a pretrained
 surrogate and scores it against the target gap the structure was conditioned on
 (from the manifest), giving MAE / RMSE / correlation per target and overall.
 
-Backends (neither ships in the zatom container — use a separate env):
-  - matgl  (default): MEGNet-MP-2019.4.1-BandGap-mfi at PBE fidelity, matching the
-    PBE gaps in matbench_mp_gap that the LoRA model was conditioned on.
-        pip install matgl
-  - alignn: mp_gappbe_alignn (also PBE gaps on MP).
-        pip install alignn
+Backends (neither ships in the zatom container — use a separate env). Prefer alignn: on
+known PBE gaps it got NaCl 4.79 / MgO 4.46 / Si 0.53 / GaAs 0.19 / Cu 0.01 eV, where MEGNet
+got MgO 0.31 and Si -0.01 (2026-11-27, docs/plans/2026-11-26-lora-bandgap-eval-RESULTS.md).
+  - alignn: mp_gappbe_alignn (PBE gaps on MP). alignn >= 2025 takes [g, lg, lattice]; both
+    call forms are handled below. Working CPU env (python 3.11):
+        pip install torch==2.2.1 --index-url https://download.pytorch.org/whl/cpu
+        pip install dgl==2.1.0 -f https://data.dgl.ai/wheels/torch-2.2/repo.html
+        pip install alignn torchdata==0.7.1 'numpy<2'   # keep torch 2.2.1 / dgl 2.1.0
+  - matgl  (default): MEGNet-MP-2019.4.1-BandGap-mfi at PBE fidelity. matgl >= 2 no longer
+    ships it, and matgl 1.x looks for it on GitHub `main`, where it was removed. Use
+    matgl==1.1.3 with the same torch/dgl pins, download the model folder from the v1.1.3
+    tag (https://github.com/materialyzeai/matgl/tree/v1.1.3/pretrained_models/
+    MEGNet-MP-2019.4.1-BandGap-mfi) and point MEGNET_BANDGAP_MODEL at it.
 
 Ground-truth-quality gaps for a small subset come from dft_validate.py instead.
 
@@ -20,6 +27,7 @@ Ground-truth-quality gaps for a small subset come from dft_validate.py instead.
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -51,7 +59,7 @@ def make_matgl_predictor():
     import matgl
     import torch
 
-    model = matgl.load_model("MEGNet-MP-2019.4.1-BandGap-mfi")
+    model = matgl.load_model(os.environ.get("MEGNET_BANDGAP_MODEL", "MEGNet-MP-2019.4.1-BandGap-mfi"))
     pbe_state = torch.tensor([0])  # multi-fidelity model: 0 = PBE
 
     def predict(structure: Structure) -> float:
@@ -71,9 +79,15 @@ def make_alignn_predictor():
 
     def predict(structure: Structure) -> float:
         atoms = pmg_to_atoms(structure)
-        g, lg = Graph.atom_dgl_multigraph(atoms, cutoff=8.0, max_neighbors=12)
+        graphs = Graph.atom_dgl_multigraph(atoms, cutoff=8.0, max_neighbors=12)
+        g, lg = graphs[0], graphs[1]
+        # alignn >= 2025 takes the lattice as a third input; older versions take [g, lg]
+        lat = torch.tensor(atoms.lattice_mat, dtype=torch.float32)
         with torch.no_grad():
-            out = model([g, lg])
+            try:
+                out = model([g, lg, lat])
+            except (ValueError, TypeError):
+                out = model([g, lg])
         return float(out.detach().cpu().numpy().ravel()[0])
 
     return predict

@@ -45,6 +45,11 @@ def parse_args():
     p.add_argument("--architecture", default="tft_160M")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument(
+        "--num-nodes-file", default=None,
+        help="num_nodes.pt whose bincount sets the sampled structure sizes (default: matbench's). "
+        "E.g. data/mp_20/num_nodes.pt to sample the pretrained model at MP20 sizes",
+    )
+    p.add_argument(
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
     return p.parse_args()
@@ -77,11 +82,26 @@ def build_model(args):
     # setup (FSDP ignored modules, compile, W&B gradient logging), none of which sampling uses.
 
     ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=False)  # nosec
-    missing, unexpected = model.load_state_dict(ckpt["state_dict"], strict=False)
+    state_dict = ckpt["state_dict"]
+    # A pretrained (non-LoRA) checkpoint stores each LoRA-targeted projection as `<proj>.weight`;
+    # the LoRA wrapper holds it as `<proj>.linear.weight`. Without this rename those 104
+    # attention weights silently stay randomly initialized under strict=False.
+    model_keys = set(model.state_dict())
+    for key in [k for k in state_dict if k not in model_keys]:
+        lora_key = key.replace(".weight", ".linear.weight").replace(".bias", ".linear.bias")
+        if lora_key in model_keys and lora_key not in state_dict:
+            state_dict[lora_key] = state_dict.pop(key)
+    missing, unexpected = model.load_state_dict(state_dict, strict=False)
+    # Only the newly added LoRA adapters (lora_B is zero-initialized, so they are a no-op) and
+    # the band gap embedder may be absent, as when sampling the pretrained model.
+    bad_missing = [k for k in missing if "lora_" not in k and "band_gap_embedder" not in k]
+    if bad_missing or unexpected:
+        raise RuntimeError(
+            f"Checkpoint does not fit the model: {len(bad_missing)} missing (e.g. {bad_missing[:3]}), "
+            f"{len(unexpected)} unexpected (e.g. {unexpected[:3]})"
+        )
     if missing:
-        print(f"WARNING: {len(missing)} missing keys (first 5): {missing[:5]}")
-    if unexpected:
-        print(f"WARNING: {len(unexpected)} unexpected keys (first 5): {unexpected[:5]}")
+        print(f"NOTE: {len(missing)} LoRA/band gap embedder keys absent (expected for a pretrained ckpt)")
 
     # `max_num_nodes` (the padded length) is normally set inside `forward`, which sampling never
     # calls, so `sample_and_decode` would fail with AttributeError. Mirror `forward` here.
@@ -113,6 +133,8 @@ def main():
     num_nodes_bincount = model.num_nodes_bincount[dataset]
     spacegroups_bincount = model.spacegroups_bincount[dataset]
     assert num_nodes_bincount is not None, "matbench num_nodes.pt bincount not loaded"
+    if args.num_nodes_file:
+        num_nodes_bincount = torch.bincount(torch.load(args.num_nodes_file, map_location="cpu"))
     mask_token_index = model.hparams.sampling.mask_token_index
 
     rows = []
@@ -186,6 +208,7 @@ def main():
                 "steps": args.steps,
                 "seed": args.seed,
                 "architecture": args.architecture,
+                "num_nodes_file": args.num_nodes_file,
             },
             indent=2,
         )

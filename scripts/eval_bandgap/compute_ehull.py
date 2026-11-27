@@ -1,9 +1,14 @@
 """Stage 3: stability (energy above hull) of CHGNet-relaxed structures.
 
 Completes S.U.N.: builds a ComputedStructureEntry from each relaxed structure +
-CHGNet energy, applies MP2020 energy corrections (matching how the MP reference
-hull energies were corrected, per matbench-discovery's CHGNet evaluation), and
-computes e_above_hull against the Materials Project convex hull.
+CHGNet energy and computes e_above_hull against the Materials Project convex hull.
+
+MP2020 corrections are OFF by default: CHGNet is trained on MPtrj energies that already
+carry them, so correcting again double counts. Doing so shifted every structure ~0.3
+eV/atom down and reported 64% of generated structures "stable" (median e_above_hull
+-0.15); uncorrected, the same 280 gave 6.8% stable and median +0.15 (2026-11-27,
+docs/plans/2026-11-26-lora-bandgap-eval-RESULTS.md). Pass --mp2020 for an MLFF that
+predicts raw (uncorrected) GGA/GGA+U energies.
 
 The hull reference is FlowMM's PatchedPhaseDiagram pickle. Download it once
 (matbench-discovery data files, https://figshare.com/articles/dataset/22715158,
@@ -43,8 +48,9 @@ def parse_args():
     )
     p.add_argument("--out", default=None, help="Output dir (default: manifest's dir)")
     p.add_argument(
-        "--no-mp2020", action="store_true",
-        help="Skip MaterialsProject2020Compatibility corrections (raw CHGNet energies)",
+        "--mp2020", action="store_true",
+        help="Apply MaterialsProject2020Compatibility corrections (only for an MLFF that "
+        "predicts uncorrected energies; CHGNet's already include them)",
     )
     p.add_argument(
         "--sun-manifest", default=None,
@@ -85,7 +91,7 @@ def main():
     ppd = load_ppd(args.ppd)
 
     compat = None
-    if not args.no_mp2020:
+    if args.mp2020:
         from pymatgen.entries.compatibility import MaterialsProject2020Compatibility
 
         compat = MaterialsProject2020Compatibility(check_potcar=False)
@@ -130,7 +136,7 @@ def main():
         "metastable_rate": float(scored["metastable"].mean()) if len(scored) else 0.0,
         "mean_e_above_hull": float(scored["e_above_hull_per_atom"].mean()) if len(scored) else None,
         "metastable_threshold": METASTABLE_THRESHOLD,
-        "mp2020_corrections": not args.no_mp2020,
+        "mp2020_corrections": args.mp2020,
         "per_target": {
             str(t): {
                 "n_scored": int((scored["target_bandgap"] == t).sum()),

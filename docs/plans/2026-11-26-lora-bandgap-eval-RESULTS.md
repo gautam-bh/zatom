@@ -153,6 +153,38 @@ MEGNet shows the same trends (e.g. 4 eV mean 2.24 / 2.76 / 3.13 at scales 3 / 5 
   The fixes are in training (longer runs, a bigger band gap embedder or LoRA rank, oversampling
   wide-gap structures), not sampling. Keep guidance at 3.
 
+## Does the model use the band gap? (2026-11-28)
+
+`docs/plans/diag/bandgap_usage.py` on `last.ckpt`, matbench val (4,244 structures), 3 seeds. Each
+seed replays `evaluation_step` with the same structures, flow times and noise, and changes only the
+band gap fed to the BandGapEmbedder. Log: `docs/plans/diag/bandgap_usage.log`.
+
+| loss term | true gap | shuffled gap | null (NaN) | shuffled - true | null - true |
+|---|---|---|---|---|---|
+| total | 1.809 | 1.835 | 1.802 | +0.026 ± 0.001 (+1.5%) | -0.007 ± 0.003 (-0.4%) |
+| atom types | 0.307 | 0.322 | 0.313 | +0.015 ± 0.001 (+5.0%) | +0.006 ± 0.001 (+1.8%) |
+| frac coords | 0.386 | 0.386 | 0.386 | 0.000 | -0.001 |
+| lengths (no giant cells) | 0.513 | 0.521 | 0.501 | +0.008 ± 0.003 (+1.6%) | -0.012 ± 0.001 (-2.4%) |
+| angles | 0.180 | 0.180 | 0.180 | 0.000 | 0.000 |
+
+Conditioning terms summed into `embed_cond_sum` (mean L2 norm): time 19.6, dataset 26.5,
+spacegroup 27.7, **band gap 17.4**. Embedder response: |emb(gap) - emb(0 eV)| grows smoothly and
+monotonically with the gap (6.9 at 0.5 eV, 17.7 at 2, 25.5 at 4, 35.5 at 6 eV; cosine vs 0 eV falls
+from 1.0 to 0.18 at 4 eV). No saturation.
+
+- **The signal is not drowned out.** The band gap embedding is as large as the other conditioning
+  terms, and 0 vs 4 eV differ by 1.3x the whole time embedding. The embedder separates wide gaps
+  well. Rule out a weak or saturated embedder.
+- **The model uses it, but only for composition.** A wrong gap hurts the atom type loss by 5%
+  (clear, 20x the seed spread). Coordinates and angles ignore it entirely.
+- **The gap slightly hurts the lattice.** The lengths loss is 2.4% *lower* with the null token than
+  with the true gap. The null token is the zero vector, i.e. the input the frozen base model was
+  pretrained on. Adding the gap embedding at the input perturbs the frozen network, and the
+  attention-only LoRA does not fully compensate.
+- So the bottleneck is downstream of the embedder: a strong, well-separated input signal turns into
+  a small change in predictions, almost all of it in atom types. This fits the capacity
+  explanation: one input-level injection, frozen MLPs, low-rank attention updates.
+
 ## Bugs found and fixed while evaluating (commit after this doc)
 
 - `compute_ehull.py` applied MP2020 corrections to CHGNet energies, which already include them.
@@ -183,9 +215,13 @@ MEGNet shows the same trends (e.g. 4 eV mean 2.24 / 2.76 / 3.13 at scales 3 / 5 
 ## Suggested next steps
 
 1. (Done: guidance sweep above. Higher scales do not help; keep 3.)
-2. To fix the high-target shortfall:
-   - longer training (the loss was still drifting down);
-   - a larger band gap embedder or LoRA rank;
-   - reweighting or oversampling wide-gap structures (only 8% are >= 4 eV).
+2. To fix the high-target shortfall (the diagnostic above points at capacity downstream of the
+   embedder, not at the embedder):
+   - inject the band gap in every block (e.g. a zero-initialized per-block projection), so the
+     frozen network starts unperturbed and the lattice is not hurt;
+   - LoRA (or full fine-tuning) on the MLPs too, and/or a higher rank;
+   - reweighting or oversampling wide-gap structures (only 8% are >= 4 eV);
+   - longer training (the loss was still drifting down).
+   A bigger band gap embedder is not needed.
 3. A second seed for the headline sets, and DFT (stage 6) on ~10 metastable structures per target
    once CPU hours are available.

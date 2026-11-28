@@ -1,0 +1,53 @@
+Type checking is disabled.
+Debugging is disabled.
+ckpt last.ckpt step 2978
+seed 0 true    : loss 1.4350 atom_types 0.3124 frac_coords 0.3802 lengths_scaled 0.5610 angles_radians 0.1814 lengths_no_giant 0.5016
+seed 0 shuffled: loss 1.4617 atom_types 0.3283 frac_coords 0.3800 lengths_scaled 0.5720 angles_radians 0.1813 lengths_no_giant 0.5125
+seed 0 null    : loss 1.4264 atom_types 0.3172 frac_coords 0.3794 lengths_scaled 0.5475 angles_radians 0.1823 lengths_no_giant 0.4887
+seed 1 true    : loss 1.8622 atom_types 0.3027 frac_coords 0.3843 lengths_scaled 0.9998 angles_radians 0.1752 lengths_no_giant 0.4953
+seed 1 shuffled: loss 1.8892 atom_types 0.3173 frac_coords 0.3845 lengths_scaled 1.0132 angles_radians 0.1741 lengths_no_giant 0.5003
+seed 1 null    : loss 1.8546 atom_types 0.3075 frac_coords 0.3839 lengths_scaled 0.9889 angles_radians 0.1743 lengths_no_giant 0.4825
+seed 2 true    : loss 2.1285 atom_types 0.3062 frac_coords 0.3946 lengths_scaled 1.2445 angles_radians 0.1833 lengths_no_giant 0.5420
+seed 2 shuffled: loss 2.1536 atom_types 0.3214 frac_coords 0.3946 lengths_scaled 1.2536 angles_radians 0.1840 lengths_no_giant 0.5501
+seed 2 null    : loss 2.1249 atom_types 0.3132 frac_coords 0.3942 lengths_scaled 1.2343 angles_radians 0.1832 lengths_no_giant 0.5311
+
+## Paired loss test (matbench val, mean over seeds; delta = mode - true, per-seed paired)
+
+| term | true | shuffled | null | shuffled - true | null - true |
+|---|---|---|---|---|---|
+| loss | 1.8086 | 1.8348 | 1.8020 | +0.0263 ± 0.0010 (+1.5%) | -0.0066 ± 0.0026 (-0.4%) |
+| atom_types | 0.3071 | 0.3223 | 0.3126 | +0.0152 ± 0.0007 (+5.0%) | +0.0055 ± 0.0013 (+1.8%) |
+| frac_coords | 0.3864 | 0.3864 | 0.3858 | +0.0000 ± 0.0002 (+0.0%) | -0.0005 ± 0.0002 (-0.1%) |
+| lengths_scaled | 0.9351 | 0.9463 | 0.9236 | +0.0112 ± 0.0021 (+1.2%) | -0.0115 ± 0.0018 (-1.2%) |
+| angles_radians | 0.1800 | 0.1798 | 0.1799 | -0.0002 ± 0.0009 (-0.1%) | -0.0000 ± 0.0009 (-0.0%) |
+| lengths_no_giant | 0.5130 | 0.5210 | 0.5007 | +0.0080 ± 0.0029 (+1.6%) | -0.0122 ± 0.0011 (-2.4%) |
+
+## Conditioning-term norms (matbench val, seed 0, true gaps)
+
+| term | mean L2 norm | median | p10 | p90 |
+|---|---|---|---|---|
+| time | 19.596 | 19.596 | 19.596 | 19.596 |
+| dataset | 26.496 | 26.496 | 26.496 | 26.496 |
+| spacegroup | 27.721 | 27.721 | 27.721 | 27.721 |
+| band_gap | 17.418 | 16.620 | 14.872 | 20.915 |
+
+band gap embedding norm: metals (<0.1 eV, n=2061) 16.603, non-metals (n=2183) 18.187
+band gap norm / sum of other norms: mean 0.236
+
+## BandGapEmbedder response curve
+
+| gap (eV) | norm | dist from 0 eV | cos vs 0 eV | dist from previous |
+|---|---|---|---|---|
+| 0 | 16.620 | 0.000 | 1.000 | 0.000 |
+| 0.25 | 15.304 | 3.690 | 0.977 | 3.690 |
+| 0.5 | 14.681 | 6.889 | 0.910 | 3.206 |
+| 1 | 14.757 | 11.873 | 0.720 | 5.053 |
+| 1.5 | 15.509 | 15.281 | 0.549 | 3.692 |
+| 2 | 16.396 | 17.659 | 0.428 | 3.055 |
+| 3 | 18.755 | 21.376 | 0.274 | 5.938 |
+| 4 | 22.394 | 25.451 | 0.175 | 6.180 |
+| 5 | 27.050 | 30.245 | 0.104 | 6.218 |
+| 6 | 32.271 | 35.519 | 0.052 | 6.185 |
+| 8 | 43.459 | 46.763 | -0.015 | 12.259 |
+
+(null token = zero vector; |emb(4 eV) - emb(0 eV)| / mean |time emb| = 1.299)

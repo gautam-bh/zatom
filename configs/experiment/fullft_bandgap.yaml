@@ -1,0 +1,33 @@
+# @package _global_
+
+# Full fine-tuning for band gap conditional crystal generation, with the band gap injected into
+# every trunk block. Same data, loss, CFG and trainer setup as `lora_bandgap`; what changes:
+#   - no LoRA and no freezing: every pretrained weight trains (as MatterGen's dft_band_gap model
+#     was fine-tuned), at a lower learning rate;
+#   - the band gap embedding is also added before each of the trunk's blocks through a per-block
+#     projection initialized to zero (`band_gap_per_block`), so training starts from the
+#     pretrained model's exact outputs.
+# Why: the LoRA run conditioned weakly (4 eV target -> ~2 eV), a diagnostic showed the band gap
+# signal was strong at the input but barely used, and MatterGen, fully fine-tuned, reached 3.4-3.9
+# eV on the same pipeline (docs/plans/2026-11-26-lora-bandgap-eval-RESULTS.md).
+#
+# Usage:
+#   python zatom/train_fm.py experiment=fullft_bandgap pretrained_ckpt_path=<pretrained_checkpoint>
+
+defaults:
+  - lora_bandgap
+  - override /callbacks: fullft_bandgap
+  - _self_
+
+name: "fullft_bandgap_arch-${hydra:runtime.choices.model/architecture}"
+
+model:
+  # 5x below the pretraining base LR (5e-4), the usual step down for full fine-tuning; the LoRA
+  # run used the full 5e-4, which suits ~2M adapter weights but risks forgetting with all 160M.
+  optimizer:
+    lr: ${resolve_lr:1e-4,${data.datamodule.batch_size.base_world_size},${multiply:${trainer.devices},${trainer.num_nodes}},${model.architecture.batch_size_scale_factor},False}
+  architecture:
+    lora_rank: 0
+    multimodal_model:
+      band_gap_input: true
+      band_gap_per_block: true

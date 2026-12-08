@@ -1,6 +1,6 @@
 """Adapted from https://github.com/carlosinator/tabasco."""
 
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -419,6 +419,7 @@ class ModernTransformer(nn.Module):
         tgt_key_padding_mask: Optional[torch.Tensor] = None,
         memory_key_padding_mask: Optional[torch.Tensor] = None,
         attn_mask: Optional[torch.Tensor] = None,
+        layer_cond: Optional[List[torch.Tensor]] = None,
     ) -> torch.Tensor | Tuple[torch.Tensor, torch.Tensor]:
         """Forward pass through the modern transformer.
 
@@ -438,6 +439,9 @@ class ModernTransformer(nn.Module):
                 Values should be 0 for positions to attend to, and -inf for masked positions.
                 To make the model causal (decoder-style), pass a causal mask.
                 Shape: [batch_size, n_heads, seq_len, seq_len]
+            layer_cond: Optional per-layer conditioning, one tensor per block, added to the
+                hidden state before that block (e.g. a projected band gap embedding).
+                Each shape: [batch_size, seq_len or 1, dim]
 
         Returns:
             Output tensor of shape [batch_size, seq_len, dim] or a tuple of
@@ -457,7 +461,13 @@ class ModernTransformer(nn.Module):
             }
 
         repr = None
+        if layer_cond is not None:
+            assert len(layer_cond) == len(self.layers), (
+                f"Got {len(layer_cond)} per-layer conditioning tensors for {len(self.layers)} layers."
+            )
         for i, layer in enumerate(self.layers):
+            if layer_cond is not None:
+                h = h + layer_cond[i]
             h = layer(h, pos_ids=pos_ids, attn_mask=attn_mask, **attention_kwargs)
             if self.repr_layer is not None and i == self.repr_layer:
                 repr = h.clone()

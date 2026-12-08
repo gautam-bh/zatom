@@ -1601,19 +1601,21 @@ class Zatom(LightningModule):
                 remapped[new_key] = val
             checkpoint["state_dict"] = remapped
 
-            # `train_fm.py` loads with `strict_loading=False`, so a base weight the remap above
-            # missed would silently stay randomly initialized. Refuse such a checkpoint instead.
-            if init_run:
-                newly_added = (".lora_A.", ".lora_B.", "band_gap_embedder.")
-                missing = [
-                    key
-                    for key in self.state_dict()
-                    if key not in remapped
-                    and key not in heads_to_finetune
-                    and not any(s in key for s in newly_added)
-                ]
-                if missing:
-                    raise RuntimeError(
-                        f"Pretrained checkpoint is missing {len(missing)} base weights of the "
-                        f"LoRA model (e.g. {missing[:5]}); they would stay randomly initialized."
-                    )
+        # `train_fm.py` loads with `strict_loading=False`, so a base weight the checkpoint lacks
+        # (e.g. one the LoRA remap above missed) would silently stay randomly initialized.
+        # Refuse such a checkpoint instead. Only modules new to band gap fine-tuning may be absent.
+        if finetuning and init_run:
+            newly_added = (".lora_A.", ".lora_B.", "band_gap_embedder.", "band_gap_block_proj.")
+            loaded = checkpoint.get("state_dict", {})
+            missing = [
+                key
+                for key in self.state_dict()
+                if key not in loaded
+                and key not in heads_to_finetune
+                and not any(s in key for s in newly_added)
+            ]
+            if missing:
+                raise RuntimeError(
+                    f"Pretrained checkpoint is missing {len(missing)} base weights of the "
+                    f"model (e.g. {missing[:5]}); they would stay randomly initialized."
+                )

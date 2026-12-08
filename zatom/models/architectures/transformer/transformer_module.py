@@ -56,6 +56,11 @@ class TransformerModule(nn.Module):
         mask_material_coords: Whether or not material coordinates are masked in forward().
         custom_weight_init: Custom weight initialization method (None, "xavier", "kaiming", "orthogonal", "uniform", "eye", "normal").
             NOTE: "uniform" does not work well.
+        band_gap_embedder: Optional band gap embedder; its output conditions the model.
+        band_gap_input: Add the band gap embedding to the input conditioning (as the LoRA run did).
+        band_gap_per_block: Also add the band gap embedding before every trunk block, through a
+            per-block linear projection initialized to zero, so a pretrained model's outputs are
+            unchanged at the start of fine-tuning and each block learns how much to use it.
     """
 
     @typecheck
@@ -92,6 +97,8 @@ class TransformerModule(nn.Module):
             Literal["none", "xavier", "kaiming", "orthogonal", "uniform", "eye", "normal"]
         ] = None,
         band_gap_embedder: Optional[nn.Module] = None,
+        band_gap_input: bool = True,
+        band_gap_per_block: bool = False,
         **kwargs,
     ):
         super().__init__()
@@ -126,6 +133,12 @@ class TransformerModule(nn.Module):
         self.dataset_embedder = dataset_embedder
         self.spacegroup_embedder = spacegroup_embedder
         self.band_gap_embedder = band_gap_embedder
+        self.band_gap_input = band_gap_input
+        self.band_gap_per_block = band_gap_per_block
+        if band_gap_per_block and band_gap_embedder is None:
+            raise ValueError("`band_gap_per_block` needs a `band_gap_embedder`.")
+        if band_gap_per_block and implementation != "modern_transformer":
+            raise ValueError("`band_gap_per_block` is only implemented for `modern_transformer`.")
 
         self.atom_type_embed = nn.Embedding(atom_dim, hidden_dim)
         self.pos_embed = nn.Linear(spatial_dim, hidden_dim, bias=False)
@@ -302,6 +315,15 @@ class TransformerModule(nn.Module):
             log.info(f"Initializing weights via {self.custom_weight_init} method.")
             self.apply(self._custom_weight_init)
 
+        # Created after the custom init so it cannot overwrite their zero initialization
+        if self.band_gap_per_block:
+            self.band_gap_block_proj = nn.ModuleList(
+                # No bias: a null band gap (zero embedding) then adds exactly nothing
+                [nn.Linear(hidden_dim, hidden_dim, bias=False) for _ in range(num_layers)]
+            )
+            for proj in self.band_gap_block_proj:
+                nn.init.zeros_(proj.weight)
+
     @typecheck
     def _custom_weight_init(self, module: nn.Module):
         """Initialize the weights of the module with a custom method.
@@ -442,10 +464,12 @@ class TransformerModule(nn.Module):
         embed_dataset = self.dataset_embedder(dataset_idx, self.training)  # (B, C)
         embed_spacegroup = self.spacegroup_embedder(spacegroup, self.training)  # (B, C)
         embed_cond_sum = embed_time + embed_dataset + embed_spacegroup
+        embed_band_gap = None
         if self.band_gap_embedder is not None and "band_gap" in feats:
-            embed_cond_sum = embed_cond_sum + self.band_gap_embedder(
-                feats["band_gap"], self.training
-            )
+            # Computed once, so the input and every block see the same CFG dropout draw
+            embed_band_gap = self.band_gap_embedder(feats["band_gap"], self.training)  # (B, C)
+            if self.band_gap_input:
+                embed_cond_sum = embed_cond_sum + embed_band_gap
         embed_conditions = embed_cond_sum.unsqueeze(-2)  # (B, 1, C)
 
         assert all(
@@ -505,7 +529,14 @@ class TransformerModule(nn.Module):
 
         if self.implementation in ("transformer", "modern_transformer"):
             h_in = self.transformer_norm(h_in)
+            if self.band_gap_per_block and embed_band_gap is not None:
+                # Null (NaN / dropped) band gaps embed to zero, so they add nothing here either
+                attention_kwargs["layer_cond"] = [
+                    proj(embed_band_gap).unsqueeze(-2) * real_mask.unsqueeze(-1)
+                    for proj in self.band_gap_block_proj
+                ]
             h_out, h_aux = self.transformer(h_in, padding_mask=padding_mask, **attention_kwargs)
+            attention_kwargs.pop("layer_cond", None)
         else:
             raise ValueError(f"Invalid implementation: {self.implementation}")
 

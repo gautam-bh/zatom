@@ -185,6 +185,53 @@ from 1.0 to 0.18 at 4 eV). No saturation.
   a small change in predictions, almost all of it in atom types. This fits the capacity
   explanation: one input-level injection, frozen MLPs, low-rank attention updates.
 
+## Baseline: MatterGen's band gap model on the same pipeline (2026-12-02)
+
+MatterGen `dft_band_gap` (public checkpoint; its config: **full fine-tuning** of all weights on
+Alex-MP-20, CFG) vs our LoRA fine-tune sampled at **MP20 sizes** (`--num-nodes-file
+data/mp_20/num_nodes.pt`), since MatterGen only makes cells of <= 20 atoms. 200 structures per target,
+one seed, identical stages 2-5. Driver: `scripts/eval_bandgap/run_eval_resumable.sh`; sets
+`ft_mp20_cfg3`, `ft_mp20_uncond0`, `mg_cfg2`, `mg_cfg4`, `mg_uncond` (all tables in
+`docs/plans/diag/eval_summary.md`).
+
+| set | valid | unique/valid | novel vs matbench | metastable | median E_hull | S.U.N. / generated |
+|---|---|---|---|---|---|---|
+| Zatom fine-tune, MP20 sizes, uncond | 80.0% | 100% | 75.6% | 52.1% | +0.089 | 31.5% |
+| Zatom fine-tune, MP20 sizes, guidance 3 | 70.6% | 85.8% | 81.2% | 37.2% | +0.164 | 18.3% |
+| MatterGen, guidance 2 | 84.5% | 98.1% | 87.7% | 71.8% | +0.056 | 52.2% |
+| MatterGen, guidance 4 (3/4 eV) | 87.5% | 98.3% | 88.4% | 66.4% | +0.066 | 50.5% |
+
+Mean ALIGNN gap of relaxed survivors (MEGNet in brackets):
+
+| target | Zatom MP20, g=3 | MatterGen, g=2 | MatterGen, g=4 |
+|---|---|---|---|
+| 0.5 eV | 0.61 (0.57) | 0.84 (0.65) | |
+| 1 eV | 1.07 (1.04) | 1.18 (0.87) | |
+| 2 eV | 1.53 (1.50) | 1.88 (1.34) | |
+| 3 eV | 1.82 (1.78) | 2.56 (1.99) | 2.94 (2.33) |
+| 4 eV | 1.92 (2.50) | 3.43 (2.87) | 3.89 (3.27) |
+| Spearman | 0.42 (0.43) | 0.54 (0.41) | |
+| within 0.5 eV at 4 eV | 8% | 18% | 26% |
+| metallic at 4 eV | 5% | 1.5% | 0% |
+
+- **MatterGen conditions more strongly.** Its 4 eV mean is 3.4 eV against our 1.9 eV, and its
+  targets stay separated at 2/3/4 eV, where ours bunch at 1.5-1.9 eV.
+- **Guidance helps MatterGen and hurt us.** Raising MatterGen's guidance from 2 to 4 moves the 4 eV
+  mean to 3.9 eV with validity unchanged (87.5%). Ours lost validity fast above 3. Guidance can only
+  amplify the conditional-vs-unconditional difference the model learned; MatterGen's is large, ours
+  is small (see the usage diagnostic).
+- **Both are imprecise.** Even MatterGen puts only 18-26% within 0.5 eV of 4 eV: predictions
+  spread widely around the mean. Some imprecision is common to the approach (and to ALIGNN).
+- **Our band gap shortfall is not a cell-size effect.** At MP20 sizes our 4 eV mean (1.92) is no
+  better than at matbench sizes (2.21). Validity is: 70.6% at MP20 sizes vs 34.8% at matbench sizes.
+- **Our guidance costs diversity at small sizes:** unique/valid falls to 85.8% (100% at matbench
+  sizes).
+- **MatterGen is more stable**: 72% metastable and 52% S.U.N. per generated vs 37% and 18%.
+- Comparability caveats: MatterGen fully fine-tuned a model trained on ~600k structures (Alex-MP-20)
+  with Alexandria + MP DFT gaps; we trained LoRA adapters on matbench (~85k). Novelty is measured
+  against matbench / MP20, not MatterGen's training set, so its novelty is an upper bound.
+  One seed; ML-predicted gaps.
+
 ## Bugs found and fixed while evaluating (commit after this doc)
 
 - `compute_ehull.py` applied MP2020 corrections to CHGNet energies, which already include them.

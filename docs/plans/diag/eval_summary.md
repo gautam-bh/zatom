@@ -11,6 +11,10 @@
 | sweep_cfg5: fine-tuned, targets 3/4 eV, guidance 5.0 | 200 | 21.5% | 97.7% | 95.2% | 92.9% | 30/40 | 2.5% | 30.0% | +0.333 | 6.0% |
 | sweep_cfg7: fine-tuned, targets 3/4 eV, guidance 7.0 | 200 | 12.0% | 100.0% | 95.8% | 91.7% | 16/23 | 8.7% | 26.1% | +0.235 | 3.0% |
 | sweep_cfg10: fine-tuned, targets 3/4 eV, guidance 10.0 | 200 | 10.5% | 100.0% | 95.2% | 95.2% | 8/20 | 5.0% | 15.0% | +1.088 | 1.5% |
+| ft_mp20_uncond0: fine-tuned, MP20 sizes, uncond (NaN gap), no guidance | 200 | 80.0% | 100.0% | 75.6% | 65.6% | 111/121 | 6.6% | 52.1% | +0.089 | 31.5% |
+| ft_mp20_cfg3: fine-tuned, MP20 sizes, targets 0.5-4 eV, guidance 3.0 | 1000 | 70.6% | 85.8% | 81.2% | 76.6% | 437/492 | 5.3% | 37.2% | +0.164 | 18.3% |
+| mg_cfg2: MatterGen dft_band_gap, targets 0.5-4 eV, guidance 2.0 | 1000 | 84.5% | 98.1% | 87.7% | 86.4% | 727/727 | 13.8% | 71.8% | +0.056 | 52.2% |
+| mg_cfg4: MatterGen dft_band_gap, targets 3/4 eV, guidance 4.0 | 200 | 87.5% | 98.3% | 88.4% | 86.6% | 152/152 | 13.2% | 66.4% | +0.066 | 50.5% |
 
 Stable/metastable rates are over relaxed survivors (valid, unique, novel vs matbench); S.U.N. is over all generated structures. E_hull: CHGNet energy, no MP2020 correction.
 
@@ -40,6 +44,22 @@ Stable/metastable rates are over relaxed survivors (valid, unique, novel vs matb
 | sweep_cfg10 | 3 | 17 | 1.28 | 0.91 | 0.0% | 17.6% | 1.82 |
 | sweep_cfg10 | 4 | 3 | 3.91 | 4.59 | 0.0% | 0.0% | 0.99 |
 | sweep_cfg10 | all (Spearman target vs pred) | 20 | | | | | rho = 0.55 |
+| ft_mp20_uncond0 | none | 121 | 0.69 | 0.11 | 49.6% | - | - |
+| ft_mp20_cfg3 | 0.5 | 119 | 0.61 | 0.08 | 52.1% | 77.3% | 0.66 |
+| ft_mp20_cfg3 | 1 | 97 | 1.07 | 0.71 | 26.8% | 30.9% | 0.92 |
+| ft_mp20_cfg3 | 2 | 104 | 1.53 | 1.13 | 5.8% | 19.2% | 1.13 |
+| ft_mp20_cfg3 | 3 | 98 | 1.82 | 1.65 | 11.2% | 21.4% | 1.57 |
+| ft_mp20_cfg3 | 4 | 74 | 1.92 | 1.98 | 5.4% | 8.1% | 2.20 |
+| ft_mp20_cfg3 | all (Spearman target vs pred) | 492 | | | | | rho = 0.42 |
+| mg_cfg2 | 0.5 | 140 | 0.84 | 0.34 | 34.3% | 67.1% | 0.77 |
+| mg_cfg2 | 1 | 148 | 1.18 | 0.86 | 21.6% | 28.4% | 0.95 |
+| mg_cfg2 | 2 | 155 | 1.88 | 1.80 | 9.7% | 29.7% | 1.13 |
+| mg_cfg2 | 3 | 148 | 2.56 | 2.58 | 4.1% | 23.0% | 1.33 |
+| mg_cfg2 | 4 | 136 | 3.43 | 3.39 | 1.5% | 18.4% | 1.62 |
+| mg_cfg2 | all (Spearman target vs pred) | 727 | | | | | rho = 0.54 |
+| mg_cfg4 | 3 | 82 | 2.94 | 2.91 | 0.0% | 24.4% | 1.02 |
+| mg_cfg4 | 4 | 70 | 3.89 | 3.83 | 0.0% | 25.7% | 1.31 |
+| mg_cfg4 | all (Spearman target vs pred) | 152 | | | | | rho = 0.29 |
 
 ## Band gap of relaxed survivors: MEGNet (MP-2019.4.1 mfi, PBE)
 
@@ -67,4 +87,20 @@ Stable/metastable rates are over relaxed survivors (valid, unique, novel vs matb
 | sweep_cfg10 | 3 | 17 | 1.62 | 1.31 | 23.5% | 23.5% | 1.63 |
 | sweep_cfg10 | 4 | 3 | 3.94 | 4.12 | 0.0% | 100.0% | 0.23 |
 | sweep_cfg10 | all (Spearman target vs pred) | 20 | | | | | rho = 0.57 |
+| ft_mp20_uncond0 | none | 121 | 0.71 | 0.00 | 58.7% | - | - |
+| ft_mp20_cfg3 | 0.5 | 119 | 0.57 | 0.00 | 64.7% | 77.3% | 0.76 |
+| ft_mp20_cfg3 | 1 | 97 | 1.04 | 0.84 | 38.1% | 30.9% | 0.92 |
+| ft_mp20_cfg3 | 2 | 104 | 1.50 | 1.29 | 26.0% | 17.3% | 1.17 |
+| ft_mp20_cfg3 | 3 | 98 | 1.78 | 1.55 | 22.4% | 17.3% | 1.62 |
+| ft_mp20_cfg3 | 4 | 74 | 2.50 | 2.56 | 17.6% | 18.9% | 1.80 |
+| ft_mp20_cfg3 | all (Spearman target vs pred) | 492 | | | | | rho = 0.43 |
+| mg_cfg2 | 0.5 | 140 | 0.65 | 0.04 | 55.0% | 73.6% | 0.73 |
+| mg_cfg2 | 1 | 148 | 0.87 | 0.43 | 45.3% | 27.0% | 0.93 |
+| mg_cfg2 | 2 | 155 | 1.34 | 1.07 | 27.7% | 17.4% | 1.28 |
+| mg_cfg2 | 3 | 148 | 1.99 | 1.88 | 27.0% | 13.5% | 1.75 |
+| mg_cfg2 | 4 | 136 | 2.87 | 2.72 | 17.6% | 15.4% | 2.10 |
+| mg_cfg2 | all (Spearman target vs pred) | 727 | | | | | rho = 0.41 |
+| mg_cfg4 | 3 | 82 | 2.33 | 2.19 | 12.2% | 20.7% | 1.47 |
+| mg_cfg4 | 4 | 70 | 3.27 | 3.16 | 14.3% | 14.3% | 1.91 |
+| mg_cfg4 | all (Spearman target vs pred) | 152 | | | | | rho = 0.22 |
 

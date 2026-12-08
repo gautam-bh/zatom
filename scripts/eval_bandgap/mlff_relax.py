@@ -63,8 +63,17 @@ def main():
     # ASE optimizers are chatty; keep the log readable
     warnings.filterwarnings("ignore", module="ase")
 
+    # Resumable: every finished structure is appended to relax_progress.jsonl; a rerun skips those.
+    progress_path = out_dir / "relax_progress.jsonl"
     records = []
+    if progress_path.exists():
+        records = [json.loads(line) for line in progress_path.read_text().splitlines() if line.strip()]
+        print(f"Resuming: {len(records)} structures already relaxed")
+    done_ids = {r["id"] for r in records}
+    progress = open(progress_path, "a")
     for _, row in tqdm(manifest.iterrows(), total=len(manifest), desc="CHGNet relax"):
+        if row["id"] in done_ids:
+            continue
         rec = {
             "id": row["id"],
             "target_bandgap": row.get("target_bandgap"),
@@ -110,6 +119,9 @@ def main():
             print(f"Relaxation failed for {row['id']}: {e}")
             rec["exception"] = True
         records.append(rec)
+        progress.write(json.dumps(rec, default=str) + "\n")
+        progress.flush()
+    progress.close()
 
     result_df = pd.DataFrame(records)
     result_df.to_csv(out_dir / "manifest_relaxed.csv", index=False)

@@ -1,20 +1,25 @@
 #!/bin/bash
-# Generate band gap-conditioned structures with MatterGen's dft_band_gap model and push them through
-# the same eval pipeline as Zatom (stages 2-5). Resumable: rerun the same command after a crash.
-#   - generation runs in CHUNK-sized mattergen-generate calls into raw/<chunk>.tmp, renamed to
-#     raw/<chunk> only on success; finished chunks are skipped.
+# Generate band gap-conditioned structures (MatterGen's dft_band_gap model, or a Zatom checkpoint)
+# and push them through the eval pipeline (stages 2-5). Resumable: rerun the same command after a crash.
+#   - MatterGen: CHUNK-sized mattergen-generate calls into raw/<chunk>.tmp, renamed to raw/<chunk>
+#     only on success; finished chunks are skipped.
+#   - Zatom (GEN=zatom): one generate_conditional.py call per target into raw/t<target>, same
+#     .tmp/rename scheme; the per-target manifests are merged with target-prefixed ids.
+#   - CHGNet relaxation resumes per structure (relax_progress.jsonl).
 #   - each later stage leaves a .done_<stage> marker only on exit 0 and is skipped if present.
 #     (A stage killed midway reruns from its start; mlff_relax.py is the long one.)
 # Usage (login node, in tmux):
 #   bash scripts/eval_bandgap/run_mattergen_eval.sh <set> <guidance> <num_per_target> <target eV|none> ...
-# "none" = unconditional (guidance 0). Env: CHUNK (default 16), MG_MODEL (default dft_band_gap).
+# MatterGen: "none" = unconditional (guidance 0). Zatom: "nan" = unconditional.
+# Env: GEN (mattergen | zatom), CHUNK (default 64), MG_MODEL (default dft_band_gap),
+#      ZATOM_CKPT, ZATOM_ARGS (extra generate_conditional.py args, e.g. --num-nodes-file ...).
 set -u
 SET=$1; GUID=$2; NPT=$3; shift 3; TARGETS="$@"
 REPO=/global/u1/g/gautama/projects/zatom
 E=/pscratch/sd/g/gautama/zatom_eval; D=$E/$SET
 IMG=registry.nersc.gov/dasrepo/acmwhb/zatom:0.0.1
 MGENV=/pscratch/sd/g/gautama/envs/mattergen
-CHUNK=${CHUNK:-16}; MG_MODEL=${MG_MODEL:-dft_band_gap}
+CHUNK=${CHUNK:-64}; MG_MODEL=${MG_MODEL:-dft_band_gap}; GEN=${GEN:-mattergen}
 export HF_HOME=/pscratch/sd/g/gautama/hf_cache
 mkdir -p $D/raw; cd $REPO
 log() { echo "[$(date +%F' '%T)] $*"; }
@@ -26,14 +31,32 @@ stage() {  # stage <name> <cmd...>: run unless done, mark done on success, abort
   touch $D/.done_$name; log "done $name"
 }
 
-# ---- stage 1: generation, chunked ----
+# ---- stage 1: generation ----
+if [ $GEN = zatom ]; then
+for t in $TARGETS; do
+  out=$D/raw/t$t
+  [ -e $out/manifest.csv ] && continue
+  rm -rf $out.tmp; mkdir -p $out.tmp
+  log "generate zatom t$t ($NPT structures, guidance $GUID)"
+  shifter --image=$IMG --module=gpu --env=PROJECT_ROOT=$REPO python scripts/eval_bandgap/generate_conditional.py \
+    --ckpt $ZATOM_CKPT --out-dir $out.tmp --batch-size 25 --targets $t --num-per-target $NPT \
+    --cfg-scale $GUID ${ZATOM_ARGS:-} > $out.tmp/generate.log 2>&1
+  rc=$?
+  if [ $rc -ne 0 ] || [ ! -e $out.tmp/manifest.csv ]; then
+    log "FAILED generate t$t (exit $rc), see $out.tmp/generate.log"; exit 1; fi
+  # cif paths in the manifest point into the .tmp dir; fix them on rename
+  sed -i "s#$out.tmp/#$out/#g" $out.tmp/manifest.csv
+  mv $out.tmp $out
+done
+else
 for t in $TARGETS; do
   nchunks=$(( (NPT + CHUNK - 1) / CHUNK ))
   for ((k = 0; k < nchunks; k++)); do
     c=t${t}_c$(printf %03d $k); out=$D/raw/$c
     [ -e $out/generated_crystals_cif.zip ] && continue
     bs=$(( k == nchunks - 1 ? NPT - k * CHUNK : CHUNK ))
-    seed=$(( 1000 * k + ${#t} * 7 + $(echo $t | tr -dc 0-9 | sed 's/^0*//;s/^$/0/') ))
+    digits=$(echo $t | tr -dc 0-9 | sed 's/^0*//'); digits=${digits:-0}  # "none" has no digits
+    seed=$(( 1000 * k + ${#t} * 7 + digits ))
     rm -rf $out.tmp; mkdir -p $out.tmp
     if [ "$t" = none ]; then props=(); g=0; tb=null
     else props=(--properties_to_condition_on="{'dft_band_gap': $t}"); g=$GUID; tb=$t; fi
@@ -48,10 +71,24 @@ for t in $TARGETS; do
     mv $out.tmp $out
   done
 done
+fi
+ls -d $D/raw/*/ >/dev/null 2>&1 || { log "FAILED generation: no output in $D/raw"; exit 1; }
 log "generation complete"
 
 # ---- stages 2-5 (same commands as the Zatom sets) ----
-stage manifest shifter --image=$IMG python scripts/eval_bandgap/mattergen_to_manifest.py $D
+if [ $GEN = zatom ]; then
+  stage manifest shifter --image=$IMG python -c "
+import glob, json, pandas as pd
+parts = []
+for d in sorted(glob.glob('$D/raw/t*/')):
+    if d.rstrip('/').endswith('.tmp'): continue
+    m = pd.read_csv(d + 'manifest.csv'); m['id'] = 't' + d.rstrip('/').split('/t')[-1] + '_' + m['id']; parts.append(m)
+m = pd.concat(parts, ignore_index=True); m.to_csv('$D/manifest.csv', index=False)
+json.dump({'generator': 'zatom', 'per_target': [json.load(open(d + 'generation_meta.json')) for d in sorted(glob.glob('$D/raw/t*/')) if not d.rstrip('/').endswith('.tmp')]}, open('$D/generation_meta.json', 'w'), indent=2)
+print(len(m), 'structures,', int(m.decode_ok.sum()), 'decoded')"
+else
+  stage manifest shifter --image=$IMG python scripts/eval_bandgap/mattergen_to_manifest.py $D
+fi
 stage sun shifter --image=$IMG python scripts/eval_bandgap/sun_filter.py --manifest $D/manifest.csv \
   --reference data/matbench/processed/matbench_mp_gap_train_0_niggli.pt > $D/stage2.log 2>&1
 mkdir -p $D/novelty_mp20

@@ -23,6 +23,11 @@ SETS = [  # (dir, description)
     ("sweep_cfg5", "fine-tuned, targets 3/4 eV, guidance 5.0"),
     ("sweep_cfg7", "fine-tuned, targets 3/4 eV, guidance 7.0"),
     ("sweep_cfg10", "fine-tuned, targets 3/4 eV, guidance 10.0"),
+    ("ft_mp20_uncond0", "fine-tuned, MP20 sizes, uncond (NaN gap), no guidance"),
+    ("ft_mp20_cfg3", "fine-tuned, MP20 sizes, targets 0.5-4 eV, guidance 3.0"),
+    ("mg_uncond", "MatterGen dft_band_gap, uncond (guidance 0)"),
+    ("mg_cfg2", "MatterGen dft_band_gap, targets 0.5-4 eV, guidance 2.0"),
+    ("mg_cfg4", "MatterGen dft_band_gap, targets 3/4 eV, guidance 4.0"),
 ]
 
 

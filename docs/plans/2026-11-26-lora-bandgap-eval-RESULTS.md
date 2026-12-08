@@ -198,10 +198,11 @@ one seed, identical stages 2-5. Driver: `scripts/eval_bandgap/run_eval_resumable
 |---|---|---|---|---|---|---|
 | Zatom fine-tune, MP20 sizes, uncond | 80.0% | 100% | 75.6% | 52.1% | +0.089 | 31.5% |
 | Zatom fine-tune, MP20 sizes, guidance 3 | 70.6% | 85.8% | 81.2% | 37.2% | +0.164 | 18.3% |
+| MatterGen, uncond (guidance 0) | 85.0% | 100% | 88.2% | 82.0% | +0.047 | 61.5% |
 | MatterGen, guidance 2 | 84.5% | 98.1% | 87.7% | 71.8% | +0.056 | 52.2% |
 | MatterGen, guidance 4 (3/4 eV) | 87.5% | 98.3% | 88.4% | 66.4% | +0.066 | 50.5% |
 
-Mean ALIGNN gap of relaxed survivors (MEGNet in brackets):
+Mean ALIGNN gap of relaxed survivors (MEGNet in brackets): Unconditional means: Zatom MP20 0.69 (0.71), MatterGen 0.76 (0.55).
 
 | target | Zatom MP20, g=3 | MatterGen, g=2 | MatterGen, g=4 |
 |---|---|---|---|

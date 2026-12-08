@@ -13,6 +13,7 @@
 | sweep_cfg10: fine-tuned, targets 3/4 eV, guidance 10.0 | 200 | 10.5% | 100.0% | 95.2% | 95.2% | 8/20 | 5.0% | 15.0% | +1.088 | 1.5% |
 | ft_mp20_uncond0: fine-tuned, MP20 sizes, uncond (NaN gap), no guidance | 200 | 80.0% | 100.0% | 75.6% | 65.6% | 111/121 | 6.6% | 52.1% | +0.089 | 31.5% |
 | ft_mp20_cfg3: fine-tuned, MP20 sizes, targets 0.5-4 eV, guidance 3.0 | 1000 | 70.6% | 85.8% | 81.2% | 76.6% | 437/492 | 5.3% | 37.2% | +0.164 | 18.3% |
+| mg_uncond: MatterGen dft_band_gap, uncond (guidance 0) | 200 | 85.0% | 100.0% | 88.2% | 87.6% | 150/150 | 20.7% | 82.0% | +0.047 | 61.5% |
 | mg_cfg2: MatterGen dft_band_gap, targets 0.5-4 eV, guidance 2.0 | 1000 | 84.5% | 98.1% | 87.7% | 86.4% | 727/727 | 13.8% | 71.8% | +0.056 | 52.2% |
 | mg_cfg4: MatterGen dft_band_gap, targets 3/4 eV, guidance 4.0 | 200 | 87.5% | 98.3% | 88.4% | 86.6% | 152/152 | 13.2% | 66.4% | +0.066 | 50.5% |
 
@@ -51,6 +52,7 @@ Stable/metastable rates are over relaxed survivors (valid, unique, novel vs matb
 | ft_mp20_cfg3 | 3 | 98 | 1.82 | 1.65 | 11.2% | 21.4% | 1.57 |
 | ft_mp20_cfg3 | 4 | 74 | 1.92 | 1.98 | 5.4% | 8.1% | 2.20 |
 | ft_mp20_cfg3 | all (Spearman target vs pred) | 492 | | | | | rho = 0.42 |
+| mg_uncond | none | 150 | 0.76 | 0.06 | 55.3% | - | - |
 | mg_cfg2 | 0.5 | 140 | 0.84 | 0.34 | 34.3% | 67.1% | 0.77 |
 | mg_cfg2 | 1 | 148 | 1.18 | 0.86 | 21.6% | 28.4% | 0.95 |
 | mg_cfg2 | 2 | 155 | 1.88 | 1.80 | 9.7% | 29.7% | 1.13 |
@@ -94,6 +96,7 @@ Stable/metastable rates are over relaxed survivors (valid, unique, novel vs matb
 | ft_mp20_cfg3 | 3 | 98 | 1.78 | 1.55 | 22.4% | 17.3% | 1.62 |
 | ft_mp20_cfg3 | 4 | 74 | 2.50 | 2.56 | 17.6% | 18.9% | 1.80 |
 | ft_mp20_cfg3 | all (Spearman target vs pred) | 492 | | | | | rho = 0.43 |
+| mg_uncond | none | 150 | 0.55 | 0.00 | 65.3% | - | - |
 | mg_cfg2 | 0.5 | 140 | 0.65 | 0.04 | 55.0% | 73.6% | 0.73 |
 | mg_cfg2 | 1 | 148 | 0.87 | 0.43 | 45.3% | 27.0% | 0.93 |
 | mg_cfg2 | 2 | 155 | 1.34 | 1.07 | 27.7% | 17.4% | 1.28 |

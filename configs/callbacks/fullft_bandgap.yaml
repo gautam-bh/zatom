@@ -5,7 +5,25 @@ defaults:
   - model_summary
   - _self_
 
-# Same as lora_bandgap.yaml minus `LoRABandGapFinetuning`: full fine-tuning trains every weight.
+# Same as lora_bandgap.yaml minus `LoRABandGapFinetuning`: full fine-tuning trains every weight
+# except the heads below.
+
+# The auxiliary property / energy / force heads (and the norm feeding them) get no gradient: this
+# run trains on the generative loss alone, with the aux loss off. DDP aborts on the first step
+# when a trainable weight gets no gradient (caught by the login-node smoke run), so freeze them;
+# they keep their pretrained values. tests/predeploy/test_t1_fullft.py checks that every
+# remaining trainable weight is reached.
+freeze_unused_heads:
+  _target_: zatom.callbacks.freeze_modules.FreezeModules
+  modules:
+    - model.transformer.repr_norm
+    - model.global_property_proj
+    - model.global_property_head
+    - model.global_energy_proj
+    - model.global_energy_head
+    - model.atomic_forces_proj
+    - model.atomic_forces_head
+
 epoch_progress:
   _target_: zatom.callbacks.epoch_progress.EpochProgressLogger
 
@@ -16,7 +34,7 @@ last_model_checkpoint:
   # or timed-out) job from, so they are written by wall time: a step count can't bound the
   # training lost. 5000 steps never fired at all -- an epoch is only ~157 optimizer steps
   # (~37 min on 4 A100s), so the whole 11-hour run is ~2700 steps. Keep the 2 newest
-  # (`monitor: global_step`, mode max); each is ~680 MB.
+  # (`monitor: global_step`, mode max); each is ~2.1 GB here (AdamW state for all 172M weights; ~680 MB under LoRA).
   every_n_train_steps: null
   train_time_interval:
     _target_: datetime.timedelta

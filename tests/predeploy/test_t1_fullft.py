@@ -164,3 +164,30 @@ def test_output_path_alone_changes_the_output(fullft_model, matbench_batch):
         trunk.band_gap_output = True
         restore()
     assert not torch.allclose(on, off)
+
+
+def test_every_trainable_weight_gets_a_gradient_after_the_configured_freeze(
+    fullft_cfg, fullft_model, matbench_batch
+):
+    """DDP (find_unused_parameters=false) aborts if any trainable weight gets no gradient.
+
+    The login-node smoke run hit exactly that: the aux property / energy / force heads are
+    unused with the aux loss off. `callbacks.freeze_unused_heads` freezes them; check that
+    nothing else is left without a gradient, and that only those heads are frozen.
+    """
+    import hydra
+
+    hydra.utils.instantiate(fullft_cfg.callbacks.freeze_unused_heads).freeze_before_training(
+        fullft_model
+    )
+    frozen = {n for n, p in fullft_model.named_parameters() if not p.requires_grad}
+    heads = tuple(f"model.{m}." for m in fullft_cfg.callbacks.freeze_unused_heads.modules)
+    assert frozen and all(n.startswith(heads) for n in frozen), sorted(frozen)
+
+    fullft_model.train()
+    _trunk(fullft_model).band_gap_embedder.dropout_prob = 0.0
+    _loss(fullft_model, matbench_batch).backward()
+    no_grad = [
+        n for n, p in fullft_model.named_parameters() if p.requires_grad and p.grad is None
+    ]
+    assert not no_grad, f"DDP would abort: no gradient for {no_grad}"

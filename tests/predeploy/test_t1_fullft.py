@@ -1,7 +1,7 @@
 """Full fine-tuning with per-block band gap injection (`experiment=fullft_bandgap`).
 
 Checks that the variant is wired as intended: no LoRA and nothing frozen; one zero-initialized
-projection per trunk block, so training starts from the pretrained model's exact outputs; a null
+projection per trunk block plus one on the trunk output, so training starts from the pretrained model's exact outputs; a null
 band gap adds nothing at any block (CFG's unconditional pass stays clean); gradients reach every
 block projection; and a pretrained checkpoint loads with only the new modules absent.
 """
@@ -11,7 +11,8 @@ import torch
 
 from tests.predeploy.conftest import attach_stub_trainer, build_model, compose_cfg, prepare_batch
 
-NEW_MODULES = ("band_gap_embedder.", "band_gap_block_proj.")
+NEW_MODULES = ("band_gap_embedder.", "band_gap_block_proj.", "band_gap_output_proj.")
+PATHS = ("band_gap_per_block", "band_gap_output")
 
 
 @pytest.fixture(scope="module")
@@ -42,6 +43,16 @@ def _fix_band_gap(model, value):
     return lambda: setattr(embedder, "forward", original)
 
 
+def _set_paths(model, on):
+    for flag in PATHS:
+        setattr(_trunk(model), flag, on)
+
+
+def _new_projections(model):
+    trunk = _trunk(model)
+    return [*trunk.band_gap_block_proj, trunk.band_gap_output_proj]
+
+
 def test_config_is_full_finetuning_with_per_block_injection(fullft_cfg, fullft_model):
     assert fullft_cfg.model.architecture.lora_rank == 0
     assert "lora_bandgap_finetuning" not in fullft_cfg.callbacks
@@ -49,30 +60,28 @@ def test_config_is_full_finetuning_with_per_block_injection(fullft_cfg, fullft_m
     assert not any("lora_" in n for n, _ in fullft_model.named_parameters())
     assert all(p.requires_grad for p in fullft_model.parameters())
     trunk = _trunk(fullft_model)
-    assert trunk.band_gap_per_block and trunk.band_gap_input
+    assert trunk.band_gap_per_block and trunk.band_gap_input and trunk.band_gap_output
     assert len(trunk.band_gap_block_proj) == len(trunk.transformer.layers)
-    for proj in trunk.band_gap_block_proj:
+    for proj in _new_projections(fullft_model):
         assert proj.bias is None
         assert (proj.weight == 0).all()
 
 
 def test_zero_init_leaves_outputs_unchanged(fullft_model, matbench_batch):
-    """At init the per-block path is an exact no-op: same loss with it switched off."""
+    """At init the per-block and output paths are exact no-ops: same loss with them switched off."""
     fullft_model.eval()
-    trunk = _trunk(fullft_model)
     with torch.no_grad():
         with_blocks = _loss(fullft_model, matbench_batch)
-        trunk.band_gap_per_block = False
+        _set_paths(fullft_model, False)
         without_blocks = _loss(fullft_model, matbench_batch)
-    trunk.band_gap_per_block = True
+    _set_paths(fullft_model, True)
     torch.testing.assert_close(with_blocks, without_blocks, rtol=0, atol=0)
 
 
 def test_null_band_gap_adds_nothing_but_a_real_one_does(fullft_model, matbench_batch):
     fullft_model.eval()
-    trunk = _trunk(fullft_model)
     torch.manual_seed(1)
-    for proj in trunk.band_gap_block_proj:  # as if trained
+    for proj in _new_projections(fullft_model):  # as if trained
         torch.nn.init.normal_(proj.weight, std=0.5)
 
     def loss_on_off(value):
@@ -80,10 +89,10 @@ def test_null_band_gap_adds_nothing_but_a_real_one_does(fullft_model, matbench_b
         try:
             with torch.no_grad():
                 on = _loss(fullft_model, matbench_batch)
-                trunk.band_gap_per_block = False
+                _set_paths(fullft_model, False)
                 off = _loss(fullft_model, matbench_batch)
         finally:
-            trunk.band_gap_per_block = True
+            _set_paths(fullft_model, True)
             restore()
         return on, off
 
@@ -97,8 +106,9 @@ def test_gradients_reach_every_block_projection_and_the_backbone(fullft_model, m
     fullft_model.train()
     _trunk(fullft_model).band_gap_embedder.dropout_prob = 0.0  # keep every sample conditioned
     _loss(fullft_model, matbench_batch).backward()
-    for i, proj in enumerate(_trunk(fullft_model).band_gap_block_proj):
-        assert proj.weight.grad is not None and proj.weight.grad.abs().sum() > 0, f"block {i}"
+    # Zero-init projections still get gradients: d(loss)/dW = grad_out * embedding^T
+    for i, proj in enumerate(_new_projections(fullft_model)):
+        assert proj.weight.grad is not None and proj.weight.grad.abs().sum() > 0, f"proj {i}"
     q = next(p for n, p in fullft_model.named_parameters() if n.endswith("q_proj.weight"))
     assert q.grad is not None and q.grad.abs().sum() > 0, "pretrained weights must train too"
 
@@ -136,3 +146,21 @@ def test_missing_base_weight_is_an_error(fullft_cfg, datamodule, tmp_path):
     del state_dict[next(k for k in state_dict if k.endswith("q_proj.weight"))]
     with pytest.raises(RuntimeError, match="q_proj"):
         model.on_load_checkpoint({"state_dict": state_dict, "loops": {}, "optimizer_states": []})
+
+
+def test_output_path_alone_changes_the_output(fullft_model, matbench_batch):
+    """The output projection acts on its own, not only through the block projections."""
+    fullft_model.eval()
+    trunk = _trunk(fullft_model)
+    torch.manual_seed(2)
+    torch.nn.init.normal_(trunk.band_gap_output_proj.weight, std=0.5)
+    restore = _fix_band_gap(fullft_model, 4.0)
+    try:
+        with torch.no_grad():
+            on = _loss(fullft_model, matbench_batch)
+            trunk.band_gap_output = False
+            off = _loss(fullft_model, matbench_batch)
+    finally:
+        trunk.band_gap_output = True
+        restore()
+    assert not torch.allclose(on, off)

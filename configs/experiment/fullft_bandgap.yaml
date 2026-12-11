@@ -6,7 +6,10 @@
 #     was fine-tuned), at a lower learning rate;
 #   - the band gap embedding is also added before each of the trunk's blocks through a per-block
 #     projection initialized to zero (`band_gap_per_block`), so training starts from the
-#     pretrained model's exact outputs.
+#     pretrained model's exact outputs;
+#   - it is also added to the trunk's output, which the decoders read (`band_gap_output`), through
+#     one more zero-initialized projection: residual conditioning of the trunk's input and output,
+#     following Zatom-2's design.
 # Why: the LoRA run conditioned weakly (4 eV target -> ~2 eV), a diagnostic showed the band gap
 # signal was strong at the input but barely used, and MatterGen, fully fine-tuned, reached 3.4-3.9
 # eV on the same pipeline (docs/plans/2026-11-26-lora-bandgap-eval-RESULTS.md).
@@ -31,3 +34,4 @@ model:
     multimodal_model:
       band_gap_input: true
       band_gap_per_block: true
+      band_gap_output: true

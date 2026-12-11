@@ -61,6 +61,9 @@ class TransformerModule(nn.Module):
         band_gap_per_block: Also add the band gap embedding before every trunk block, through a
             per-block linear projection initialized to zero, so a pretrained model's outputs are
             unchanged at the start of fine-tuning and each block learns how much to use it.
+        band_gap_output: Also add the band gap embedding to the trunk's output, through one more
+            zero-initialized projection, so the decoders (which read the trunk output) see the
+            condition directly rather than only through what the trunk kept of it.
     """
 
     @typecheck
@@ -99,6 +102,7 @@ class TransformerModule(nn.Module):
         band_gap_embedder: Optional[nn.Module] = None,
         band_gap_input: bool = True,
         band_gap_per_block: bool = False,
+        band_gap_output: bool = False,
         **kwargs,
     ):
         super().__init__()
@@ -135,8 +139,10 @@ class TransformerModule(nn.Module):
         self.band_gap_embedder = band_gap_embedder
         self.band_gap_input = band_gap_input
         self.band_gap_per_block = band_gap_per_block
-        if band_gap_per_block and band_gap_embedder is None:
-            raise ValueError("`band_gap_per_block` needs a `band_gap_embedder`.")
+        self.band_gap_output = band_gap_output
+        for flag in ("band_gap_per_block", "band_gap_output"):
+            if getattr(self, flag) and band_gap_embedder is None:
+                raise ValueError(f"`{flag}` needs a `band_gap_embedder`.")
         if band_gap_per_block and implementation != "modern_transformer":
             raise ValueError("`band_gap_per_block` is only implemented for `modern_transformer`.")
 
@@ -323,6 +329,9 @@ class TransformerModule(nn.Module):
             )
             for proj in self.band_gap_block_proj:
                 nn.init.zeros_(proj.weight)
+        if self.band_gap_output:
+            self.band_gap_output_proj = nn.Linear(hidden_dim, hidden_dim, bias=False)
+            nn.init.zeros_(self.band_gap_output_proj.weight)
 
     @typecheck
     def _custom_weight_init(self, module: nn.Module):
@@ -541,6 +550,11 @@ class TransformerModule(nn.Module):
             raise ValueError(f"Invalid implementation: {self.implementation}")
 
         h_out = h_out * real_mask.unsqueeze(-1)
+
+        if self.band_gap_output and embed_band_gap is not None:
+            # Residual: the decoders' query carries the condition directly (zero for null gaps)
+            embed_out = self.band_gap_output_proj(embed_band_gap).unsqueeze(-2)
+            h_out = h_out + embed_out * real_mask.unsqueeze(-1)
 
         if self.cross_attention:
             h_atom = self.atom_types_cross_attention(

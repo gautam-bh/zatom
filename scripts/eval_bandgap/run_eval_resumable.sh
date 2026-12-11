@@ -15,7 +15,7 @@
 #      ZATOM_CKPT, ZATOM_ARGS (extra generate_conditional.py args, e.g. --num-nodes-file ...).
 set -u
 SET=$1; GUID=$2; NPT=$3; shift 3; TARGETS="$@"
-REPO=/global/u1/g/gautama/projects/zatom
+REPO=${REPO:-/global/u1/g/gautama/projects/zatom}
 E=/pscratch/sd/g/gautama/zatom_eval; D=$E/$SET
 IMG=registry.nersc.gov/dasrepo/acmwhb/zatom:0.0.1
 MGENV=/pscratch/sd/g/gautama/envs/mattergen

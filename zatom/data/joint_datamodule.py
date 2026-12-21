@@ -18,6 +18,11 @@ from tqdm import tqdm
 
 from zatom.data.components.geom_dataset import GEOM
 from zatom.data.components.matbench_dataset import Matbench
+from zatom.data.components.property_labels import (
+    load_mp20_props,
+    mp20_props_transform,
+    nan_props_transform,
+)
 from zatom.data.components.mp20_dataset import MP20
 from zatom.data.components.mptrj_dataset import MPtrj
 from zatom.data.components.omol25_dataset import OMol25
@@ -118,7 +123,13 @@ def global_property_custom_transform(data: Data, num_properties: int) -> Data:
     )  # Dummy target property
     data.charge = torch.tensor(0, dtype=torch.float32)
     data.spin = torch.tensor(0, dtype=torch.long)
-    return data
+    return nan_props_transform(data)  # conditioning labels: unknown unless a dataset sets them
+
+
+def mp20_custom_transform(data: Data, num_properties: int, props_table: dict | None) -> Data:
+    """MP20: the global property transform, plus its conditioning labels when available."""
+    data = global_property_custom_transform(data, num_properties)
+    return mp20_props_transform(data, props_table) if props_table is not None else data
 
 
 def holdout_split(num_samples: int, fraction: float, seed: int = 0) -> tuple:
@@ -299,9 +310,18 @@ class JointDataModule(LightningDataModule):
         global_property_custom_transform_fn = partial(
             global_property_custom_transform, num_properties=qm9_dataset.data.y.shape[1]
         )  # Dummy property
+        # Conditioning labels (band gap, energy above hull, formation energy) from MP20's raw CSV
+        mp20_csv = os.path.join(self.hparams.datasets.mp20.root, "raw", "all.csv")
+        mp20_props_table = load_mp20_props(mp20_csv) if os.path.exists(mp20_csv) else None
+        if mp20_props_table is None:
+            log.warning(f"{mp20_csv} not found: MP20 structures carry no conditioning labels.")
         mp20_dataset = MP20(
             root=self.hparams.datasets.mp20.root,
-            transform=global_property_custom_transform_fn,
+            transform=partial(
+                mp20_custom_transform,
+                num_properties=qm9_dataset.data.y.shape[1],
+                props_table=mp20_props_table,
+            ),
         )  # .shuffle()
         # # Save num_nodes and spacegroup histograms for sampling from generative models
         # num_nodes = torch.tensor([data["num_nodes"] for data in mp20_dataset])
@@ -634,6 +654,7 @@ class JointDataModule(LightningDataModule):
             task_name=self.hparams.datasets.matbench.global_property,
             split="train",
             niggli=self.hparams.datasets.matbench.get("niggli", False),
+            transform=nan_props_transform,  # matbench's band gap comes from its own target
         )  # .shuffle()
         self.matbench_val_dataset = Matbench(
             root=self.hparams.datasets.matbench.root,
@@ -641,6 +662,7 @@ class JointDataModule(LightningDataModule):
             task_name=self.hparams.datasets.matbench.global_property,
             split="train",  # NOTE: Matbench does not have a val split, so use train split instead
             niggli=self.hparams.datasets.matbench.get("niggli", False),
+            transform=nan_props_transform,  # matbench's band gap comes from its own target
         )
         self.matbench_test_dataset = Matbench(
             root=self.hparams.datasets.matbench.root,
@@ -648,6 +670,7 @@ class JointDataModule(LightningDataModule):
             task_name=self.hparams.datasets.matbench.global_property,
             split="test",
             niggli=self.hparams.datasets.matbench.get("niggli", False),
+            transform=nan_props_transform,  # matbench's band gap comes from its own target
         )
         # # Save num_nodes histogram for sampling from generative models
         # num_nodes = torch.tensor(

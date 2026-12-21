@@ -24,6 +24,11 @@ from zatom.data.components.matbench_dataset import (
     Matbench,
 )
 from zatom.data.components.preprocessing_utils import lattice_params_to_matrix_torch
+from zatom.data.components.property_labels import (
+    PROP_COLUMNS,
+    element_multihot,
+    sample_required_subset,
+)
 from zatom.data.joint_datamodule import (
     EV_TO_MEV,
     QM9_TARGET_NAME_TO_IDX,
@@ -559,6 +564,8 @@ class Zatom(LightningModule):
                 band_gap = band_gap * band_gap_scale + band_gap_shift
             dense_batch["band_gap"] = band_gap
 
+        self._add_property_conditions(batch, dense_batch, atom_types, mask)
+
         if is_omol25_energy_training or is_mptrj_energy_training:
             global_energy, _ = to_dense_batch(
                 batch.y[:, 0:1],
@@ -728,6 +735,38 @@ class Zatom(LightningModule):
         if self.hparams.finetune_loss == "generative":
             return gen_loss
         return gen_loss + self.hparams.finetune_aux_loss_weight * aux_loss
+
+    def _add_property_conditions(
+        self, batch: Batch, dense_batch: TensorDict, atom_types: torch.Tensor, mask: torch.Tensor
+    ) -> None:
+        """Add the conditioning properties the model has (beyond band gap's matbench path).
+
+        Scalars come from `batch.props` (NaN = unknown; matbench band gaps keep their own path).
+        `chemical_system` is each structure's element set; `required_elements` a random non-empty
+        subset of it, redrawn every call.
+        """
+        names = getattr(self.model.model, "property_names", [])
+        if names == ["band_gap"] or not names:
+            return  # band-gap-only models: unchanged behaviour
+        batch_size = atom_types.shape[0]
+        props = getattr(batch, "props", None)
+        for j, name in enumerate(PROP_COLUMNS):
+            if name not in names:
+                continue
+            value = (
+                props[:, j].float()
+                if props is not None
+                else torch.full((batch_size,), float("nan"), device=self.device)
+            )
+            if name in dense_batch.keys():  # band gap from matbench's target where props lack it
+                value = torch.where(torch.isnan(value), dense_batch[name], value)
+            dense_batch[name] = value
+        if "chemical_system" in names or "required_elements" in names:
+            elements = element_multihot(atom_types, mask, self.model.vocab_size)
+            if "chemical_system" in names:
+                dense_batch["chemical_system"] = elements
+            if "required_elements" in names:
+                dense_batch["required_elements"] = sample_required_subset(elements)
 
     def set_band_gap_normalization(
         self, shift: torch.Tensor | None, scale: torch.Tensor | None

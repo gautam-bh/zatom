@@ -816,6 +816,7 @@ class TransformerModule(nn.Module):
         feats: Dict[str, Tensor],
         padding_mask: Bool["b m"],  # type: ignore
         cfg_scale: float,
+        cfg_weights: Optional[List[float]] = None,
         **kwargs: Any,
     ) -> Tuple[
         Tuple[
@@ -862,8 +863,14 @@ class TransformerModule(nn.Module):
             A tuple containing output velocity fields for each modality as an inner tuple
             and auxiliary task outputs as another inner tuple.
         """
-        half_x = tuple(x_[: len(x_) // 2] for x_ in x)
-        combined_x = tuple(torch.cat([half_x_, half_x_], dim=0) for half_x_ in half_x)
+        # The batch is K consecutive copies [S | ... | ∅] whose conditioning features differ; the
+        # first copy's state is used for all K, and the K predictions are combined linearly
+        # (default: [cond | uncond] with weights [s, 1 - s], i.e. uncond + s (cond - uncond))
+        weights = list(cfg_weights) if cfg_weights is not None else [cfg_scale, 1.0 - cfg_scale]
+        num_copies = len(weights)
+        n = len(x[0]) // num_copies
+        first_x = tuple(x_[:n] for x_ in x)
+        combined_x = tuple(torch.cat([x_] * num_copies, dim=0) for x_ in first_x)
         model_out, model_aux_out = self.forward(
             combined_x,
             t,
@@ -872,16 +879,11 @@ class TransformerModule(nn.Module):
             **kwargs,
         )
 
-        eps = []
-        for modal in model_out:
-            cond_eps, uncond_eps = torch.split(modal, len(modal) // 2, dim=0)
-            half_eps = uncond_eps + cfg_scale * (cond_eps - uncond_eps)
-            eps.append(torch.cat([half_eps, half_eps], dim=0))
+        def combine(out: torch.Tensor) -> torch.Tensor:
+            parts = torch.split(out, n, dim=0)
+            guided = sum(w * part for w, part in zip(weights, parts))
+            return torch.cat([guided] * num_copies, dim=0)
 
-        eps_aux = []
-        for aux in model_aux_out:
-            cond_aux, uncond_aux = torch.split(aux, len(aux) // 2, dim=0)
-            half_aux = uncond_aux + cfg_scale * (cond_aux - uncond_aux)
-            eps_aux.append(torch.cat([half_aux, half_aux], dim=0))
-
+        eps = [combine(modal) for modal in model_out]
+        eps_aux = [combine(aux) for aux in model_aux_out]
         return tuple(eps), tuple(eps_aux)

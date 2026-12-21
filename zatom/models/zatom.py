@@ -3,7 +3,7 @@ import os
 import time
 from functools import partial
 from pathlib import Path
-from typing import Any, Dict, Literal, Tuple
+from typing import Any, Dict, List, Literal, Tuple
 
 import pandas as pd
 import torch
@@ -1312,11 +1312,13 @@ class Zatom(LightningModule):
         num_nodes_bincount: torch.Tensor,
         spacegroups_bincount: torch.Tensor | None,
         batch_size: int,
-        cfg_scale: float = 0.0,
+        cfg_scale: float | Dict[str, float] = 0.0,
         dataset_index: int = 0,
         dataset_idx: int = 0,
         steps: int = 100,
         band_gap: torch.Tensor | None = None,
+        conditions: Dict[str, torch.Tensor] | None = None,
+        excluded_elements: List[int] | None = None,
     ) -> Tuple[Dict[str, torch.Tensor], Dict[str, torch.Tensor]]:
         """Sample and decode a batch of crystal structures.
 
@@ -1328,6 +1330,9 @@ class Zatom(LightningModule):
             dataset_index: The ID index of the dataset to sample from.
             dataset_idx: The type index (0=Periodic, 1=Non-Periodic) of the dataset to sample from.
             steps: The number of ODE steps to use for sampling. Only applicable if using flow matching-based sampling.
+            band_gap: Optional (B,) band gaps in eV (same as `conditions={"band_gap": ...}`).
+            conditions: Optional property values by name; see `TFT.sample`.
+            excluded_elements: Optional atomic numbers that may never be sampled.
 
         Returns:
             A tuple containing the sampled modalities and the original batch.
@@ -1445,13 +1450,16 @@ class Zatom(LightningModule):
 
         if band_gap is not None:
             dense_batch["band_gap"] = band_gap.to(device=self.device, dtype=torch.float32)
+        for name, value in (conditions or {}).items():
+            dense_batch[name] = value.to(device=self.device, dtype=torch.float32)
 
         # Sample modalities
         sampled_x_1, _ = self.model.sample(
             dense_batch,
             steps=steps,
             cfg_scale=cfg_scale,
-            use_cfg=use_cfg and cfg_scale != 0.0,
+            use_cfg=use_cfg and (isinstance(cfg_scale, dict) or cfg_scale != 0.0),
+            excluded_elements=excluded_elements,
         )
 
         # Collect final sample modalities and remove padding (to convert to PyG format)

@@ -18,6 +18,7 @@ from torch.nn.attention import SDPBackend
 
 from zatom.flow.interpolants import Interpolant
 from zatom.flow.path import FlowPath
+from zatom.models.architectures.guidance import make_plan
 from zatom.models.architectures.transformer.losses import (
     InterDistancesLoss,
     compute_force_loss,
@@ -351,6 +352,7 @@ class TFT(nn.Module):
         cfg_scale: float = 2.0,
         use_cfg: bool = False,
         sdpa_backends: List[SDPBackend] = SDPA_BACKENDS,  # type: ignore
+        cfg_weights: List[float] | None = None,
     ) -> TensorDict:
         """Wrapper around `self.model` for `torch.compile` compatibility.
 
@@ -367,7 +369,7 @@ class TFT(nn.Module):
             A TensorDict containing the model predictions.
         """
         model_fn = (
-            partial(self.model.forward_with_cfg, cfg_scale=cfg_scale)
+            partial(self.model.forward_with_cfg, cfg_scale=cfg_scale, cfg_weights=cfg_weights)
             if use_cfg
             else self.model.forward
         )
@@ -667,6 +669,8 @@ class TFT(nn.Module):
         cfg_scale: float = 2.0,
         use_cfg: bool = True,
         sdpa_backends: List[SDPBackend] = SDPA_BACKENDS,  # type: ignore
+        cfg_weights: List[float] | None = None,
+        excluded_elements: List[int] | None = None,
     ) -> TensorDict:
         """Single Euler step at time `t` using model-predicted velocity.
 
@@ -690,7 +694,13 @@ class TFT(nn.Module):
                 cfg_scale=cfg_scale,
                 use_cfg=use_cfg,
                 sdpa_backends=sdpa_backends,
+                cfg_weights=cfg_weights,
             )
+        if excluded_elements:
+            # Excluded elements can never be drawn: zero probability at every unmasking step
+            logits = out_batch["atom_types"].clone()
+            logits[..., excluded_elements] = -float("inf")
+            out_batch["atom_types"] = logits
 
         x_t["atom_types"] = self.atom_types_interpolant.step(x_t, out_batch, t, step_size)
         x_t["pos"] = self.pos_interpolant.step(x_t, out_batch, t, step_size)
@@ -746,10 +756,12 @@ class TFT(nn.Module):
         self,
         batch: TensorDict,
         steps: int = 100,
-        cfg_scale: float = 2.0,
+        cfg_scale: float | Dict[str, float] = 2.0,
         use_cfg: bool = True,
         return_trajectories: bool = False,
         sdpa_backends: List[SDPBackend] = SDPA_BACKENDS,  # type: ignore
+        conditions: Dict[str, torch.Tensor] | None = None,
+        excluded_elements: List[int] | None = None,
     ) -> Tuple[TensorDict, List[TensorDict]]:
         """ODE-driven sampling with TFT using classifier-free guidance.
 
@@ -771,21 +783,43 @@ class TFT(nn.Module):
                 - padding_mask: Padding mask tensor.
                 - token_is_periodic: Periodicity mask tensor.
             steps: Number of integration steps for the multimodal ODE solver.
-            cfg_scale: Classifier-free guidance scale.
+            cfg_scale: Classifier-free guidance strength: one shared value, or one per set
+                property ({name: strength}); see `zatom.models.architectures.guidance`.
             use_cfg: Whether to use classifier-free guidance.
             return_trajectories: Whether to return full sampling trajectories.
+            conditions: Property values by name ((B,) scalars, NaN = unset; (B, num_elements)
+                multi-hot element sets, all-zero = unset). Values in `batch` under a property's
+                name are used too (e.g. `batch["band_gap"]`).
+            excluded_elements: Atomic numbers that may never be sampled.
             sdpa_backends: List of SDPBackend backends to try when using fused attention. Defaults to all.
 
         Returns:
             A tuple containing the final sampled TensorDict and a list of intermediate trajectories (if requested).
         """
         trajectories = []
-        # Duplicate as [cond block | uncond block] — forward_with_cfg and the
-        # half-slicing below assume the first half is conditional, so an
+        # Conditioning properties set for this batch, and the guidance copies to run
+        props = {n: batch[n] for n in self.model.property_names if n in batch.keys()}
+        props.update(conditions or {})
+        unknown = sorted(set(props) - set(self.model.property_names))
+        if unknown:
+            raise ValueError(f"The model has no conditioning property named {unknown}")
+        set_props = [
+            n for n, v in props.items() if not getattr(self.model, f"{n}_embedder").is_null(v).all()
+        ]
+        if excluded_elements:
+            for n in set_props:
+                if props[n].dim() == 2 and (props[n][:, excluded_elements] > 0).any():
+                    raise ValueError(f"An excluded element is also in `{n}`: {excluded_elements}")
+        plan = make_plan(set_props, cfg_scale) if use_cfg else None
+        num_copies = len(plan.copies) if use_cfg else 1
+        base_size = batch.batch_size[0]
+        # Copies as consecutive blocks [S | ... | ∅]: forward_with_cfg slices blocks, so an
         # interleaved repeat would pair guidance across different structures
-        batch = torch.cat([batch, batch], dim=0) if use_cfg else batch
+        batch = torch.cat([batch] * num_copies, dim=0) if use_cfg else batch
 
         x_t = self._sample_noise_like_batch(batch)
+        if excluded_elements:
+            x_t["atom_types"] = self._redraw_excluded(x_t["atom_types"], excluded_elements)
         x_1 = TensorDict(
             {
                 "dataset_idx": batch["dataset_idx"],
@@ -804,28 +838,23 @@ class TFT(nn.Module):
             device=batch.device,
         )
 
-        # For CFG, duplicate conditioning features with zeros for unconditional half
-        half_dataset_idx = x_1["dataset_idx"][: len(x_1["dataset_idx"]) // 2]
-        x_1["dataset_idx"] = (
-            torch.cat([half_dataset_idx, half_dataset_idx * 0], dim=0)
-            if use_cfg
-            else x_1["dataset_idx"]
-        )
-
-        half_spacegroup = x_1["spacegroup"][: len(x_1["spacegroup"]) // 2]
-        x_1["spacegroup"] = (
-            torch.cat([half_spacegroup, half_spacegroup * 0], dim=0)
-            if use_cfg
-            else x_1["spacegroup"]
-        )
-
-        if "band_gap" in batch.keys() and use_cfg:
-            x_1["band_gap"] = batch["band_gap"]
-            half_band_gap = x_1["band_gap"][: len(x_1["band_gap"]) // 2]
-            nan_half = torch.full_like(half_band_gap, float("nan"))
-            x_1["band_gap"] = torch.cat([half_band_gap, nan_half], dim=0)
-        elif "band_gap" in batch.keys():
-            x_1["band_gap"] = batch["band_gap"]
+        if use_cfg:
+            for key in ("dataset_idx", "spacegroup"):
+                first = x_1[key][:base_size]
+                x_1[key] = torch.cat(
+                    [first * 0 if null else first for null in plan.null_dataset], dim=0
+                )
+            for name, value in props.items():
+                value = value.to(batch.device)
+                null = torch.full_like(value, float("nan")) if value.dim() == 1 else torch.zeros_like(value)
+                x_1[name] = torch.cat(
+                    [value if copy.get(name, False) else null for copy in plan.copies], dim=0
+                )
+        else:
+            for name, value in props.items():
+                x_1[name] = value.to(batch.device)
+        cfg_weights = plan.weights if use_cfg else None
+        step_scale = cfg_scale if not isinstance(cfg_scale, dict) else 1.0
 
         T = TensorDict(
             {
@@ -854,10 +883,31 @@ class TFT(nn.Module):
             )
 
             x_t = self._step(
-                x_t, x_1, t, dt, cfg_scale=cfg_scale, use_cfg=use_cfg, sdpa_backends=sdpa_backends
+                x_t,
+                x_1,
+                t,
+                dt,
+                cfg_scale=step_scale,
+                use_cfg=use_cfg,
+                sdpa_backends=sdpa_backends,
+                cfg_weights=cfg_weights,
+                excluded_elements=excluded_elements,
             )
             if return_trajectories:
-                trajectories.append(deepcopy(x_t.chunk(2, dim=0)[0].detach().cpu()))
+                trajectories.append(deepcopy(x_t.chunk(num_copies, dim=0)[0].detach().cpu()))
 
-        x_t = x_t.chunk(2, dim=0)[0] if use_cfg else x_t
+        x_t = x_t.chunk(num_copies, dim=0)[0] if use_cfg else x_t
         return x_t, trajectories
+
+    @staticmethod
+    def _redraw_excluded(atom_types: torch.Tensor, excluded: List[int]) -> torch.Tensor:
+        """Replace initial noise tokens that hit an excluded element with an allowed one."""
+        vocab = atom_types.shape[-1]
+        allowed = torch.tensor(
+            [i for i in range(vocab) if i not in set(excluded)], device=atom_types.device
+        )
+        index = atom_types.argmax(dim=-1)
+        hit = torch.isin(index, torch.tensor(excluded, device=atom_types.device))
+        draw = allowed[torch.randint(len(allowed), index.shape, device=atom_types.device)]
+        index = torch.where(hit, draw, index)
+        return F.one_hot(index, num_classes=vocab).to(atom_types.dtype)

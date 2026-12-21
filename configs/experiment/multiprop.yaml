@@ -1,0 +1,68 @@
+# @package _global_
+
+# Multi-property conditional crystal generation: band gap, energy above hull, formation energy
+# per atom, exact chemical system and required elements, each independently optional, with its
+# own classifier-free guidance (docs/superpowers/specs/2026-12-20-multiproperty-cfg-design.md).
+#
+# Every property is wired as band gap is in `fullft_bandgap`: added to the input conditioning, to
+# every trunk block through a zero-initialized projection, and to the trunk output through one
+# more. A null value (NaN scalar / empty element set) adds nothing anywhere. Training starts from
+# the fullft_bandgap epoch-9 checkpoint, so band gap is already learned; the new properties'
+# modules start at zero.
+#
+# Data: matbench_mp_gap (band gap; element sets) plus the MP20 train split (all five, labels from
+# data/mp_20/raw/all.csv), concatenated at their natural ratio (~3:1).
+#
+# Usage:
+#   python zatom/train_fm.py experiment=multiprop pretrained_ckpt_path=<fullft_bandgap epoch-9 ckpt>
+
+defaults:
+  - fullft_bandgap
+  - override /callbacks: multiprop
+  - _self_
+
+name: "multiprop_arch-${hydra:runtime.choices.model/architecture}"
+
+data:
+  datamodule:
+    datasets:
+      mp20:
+        proportion: 1.0
+
+model:
+  architecture:
+    band_gap_embedder: null
+    property_embedders:
+      band_gap:
+        _target_: zatom.models.architectures.transformer.property_embedders.ScalarPropertyEmbedder
+        hidden_size: ${model.architecture.hidden_size}
+        dropout_prob: 0.1
+      # shift / scale: MP20 train-split mean / std (scripts/multiprop/mp20_label_stats.py)
+      e_above_hull:
+        _target_: zatom.models.architectures.transformer.property_embedders.ScalarPropertyEmbedder
+        hidden_size: ${model.architecture.hidden_size}
+        dropout_prob: 0.1
+        shift: 0.0175
+        scale: 0.0233
+      formation_energy_per_atom:
+        _target_: zatom.models.architectures.transformer.property_embedders.ScalarPropertyEmbedder
+        hidden_size: ${model.architecture.hidden_size}
+        dropout_prob: 0.1
+        shift: -1.2198
+        scale: 1.0294
+      chemical_system:
+        _target_: zatom.models.architectures.transformer.property_embedders.ElementSetEmbedder
+        hidden_size: ${model.architecture.hidden_size}
+        num_elements: ${model.architecture.max_num_elements}
+        dropout_prob: 0.1
+      required_elements:
+        _target_: zatom.models.architectures.transformer.property_embedders.ElementSetEmbedder
+        hidden_size: ${model.architecture.hidden_size}
+        num_elements: ${model.architecture.max_num_elements}
+        dropout_prob: 0.1
+    multimodal_model:
+      band_gap_per_block: false
+      band_gap_output: false
+      property_per_block: true
+      property_output: true
+      joint_drop_prob: 0.1

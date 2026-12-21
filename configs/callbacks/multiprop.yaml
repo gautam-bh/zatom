@@ -1,0 +1,9 @@
+defaults:
+  - fullft_bandgap
+  - _self_
+
+# Same callbacks as full band gap fine-tuning (including freezing the unused aux heads, see
+# fullft_bandgap.yaml); only the best-checkpoint name changes. The monitor stays
+# `val_matbench/loss` so the run is comparable with fullft_bandgap; `val_mp20/loss` is logged too.
+model_checkpoint:
+  filename: "multiprop-epoch@{epoch}-step@{step}"

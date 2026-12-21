@@ -1652,12 +1652,17 @@ class Zatom(LightningModule):
         # (e.g. one the LoRA remap above missed) would silently stay randomly initialized.
         # Refuse such a checkpoint instead. Only modules new to band gap fine-tuning may be absent.
         if finetuning and init_run:
+            # Conditioning properties' modules are named `{name}_embedder` / `_block_proj` /
+            # `_output_proj` (band gap included, so band gap fine-tunes still pass)
+            property_names = getattr(self.model.model, "property_names", None) or ["band_gap"]
             newly_added = (
                 ".lora_A.",
                 ".lora_B.",
-                "band_gap_embedder.",
-                "band_gap_block_proj.",
-                "band_gap_output_proj.",
+                *(
+                    f"{name}_{part}."
+                    for name in property_names
+                    for part in ("embedder", "block_proj", "output_proj")
+                ),
             )
             loaded = checkpoint.get("state_dict", {})
             missing = [

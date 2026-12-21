@@ -68,3 +68,19 @@ def test_formation_energy_tolerance(tmp_path):
 def test_condition_columns_listed():
     manifest = pd.DataFrame(columns=["id", "cond_chemical_system", "cond_e_above_hull", "target_bandgap"])
     assert sc.condition_columns(manifest) == ["chemical_system", "e_above_hull"]
+
+
+def test_relax_output_keeps_condition_columns():
+    """mlff_relax.py rebuilds rows by hand; the cond_* columns must survive into
+    manifest_relaxed.csv, or the conditions stage (gated on them) is silently skipped."""
+    spec = importlib.util.spec_from_file_location("mlff_relax", REPO_ROOT / "scripts" / "eval_bandgap" / "mlff_relax.py")
+    relax = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(relax)
+    manifest = pd.DataFrame(
+        {"id": ["a", "b"], "target_bandgap": [None, None], "cond_chemical_system": ["Li-O", "Li-O"], "cif": ["x", "y"]}
+    )
+    result = pd.DataFrame({"id": ["b", "a"], "target_bandgap": [None, None], "e_relax": [1.0, 2.0]})
+    out = relax.carry_condition_columns(result, manifest)
+    assert out["cond_chemical_system"].tolist() == ["Li-O", "Li-O"]
+    assert out["id"].tolist() == ["b", "a"] and out["e_relax"].tolist() == [1.0, 2.0]
+    assert "cif" not in out

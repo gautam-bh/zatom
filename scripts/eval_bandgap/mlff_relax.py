@@ -27,6 +27,18 @@ from pymatgen.core import Structure
 from tqdm import tqdm
 
 
+def carry_condition_columns(result: pd.DataFrame, manifest: pd.DataFrame) -> pd.DataFrame:
+    """Copy the generation conditions (`cond_<property>` columns) onto the relaxed rows by id.
+
+    Rows are rebuilt by hand below, so without this the multi-property conditions would stop
+    here and score_conditions.py (run only when they are present) would be skipped.
+    """
+    cond = [c for c in manifest.columns if c.startswith("cond_")]
+    if not cond or result.empty:
+        return result
+    return result.merge(manifest[["id", *cond]], on="id", how="left")
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
@@ -123,7 +135,7 @@ def main():
         progress.flush()
     progress.close()
 
-    result_df = pd.DataFrame(records)
+    result_df = carry_condition_columns(pd.DataFrame(records), manifest)
     result_df.to_csv(out_dir / "manifest_relaxed.csv", index=False)
 
     ok = result_df[~result_df["exception"]]

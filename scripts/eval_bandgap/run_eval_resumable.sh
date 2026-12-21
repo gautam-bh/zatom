@@ -113,4 +113,9 @@ mkdir -p $D/megnet
 stage megnet env MEGNET_BANDGAP_MODEL=/pscratch/sd/g/gautama/models/MEGNet-MP-2019.4.1-BandGap-mfi \
   /pscratch/sd/g/gautama/envs/matgl1/bin/python $REPO/scripts/eval_bandgap/predict_bandgap.py \
   --manifest $D/manifest_ehull.csv --out $D/megnet > $D/stage5_megnet.log 2>&1
+# Multi-property sets: score chemical system / required elements / formation energy (ALIGNN)
+if head -1 $D/manifest_ehull.csv | grep -q "cond_"; then
+  stage conditions /pscratch/sd/g/gautama/envs/alignn1/bin/python $REPO/scripts/eval_bandgap/score_conditions.py \
+    --manifest $D/manifest_ehull.csv > $D/stage6_conditions.log 2>&1
+fi
 log "ALL_DONE $SET"

@@ -12,14 +12,22 @@
 #   bash scripts/eval_bandgap/run_mattergen_eval.sh <set> <guidance> <num_per_target> <target eV|none> ...
 # MatterGen: "none" = unconditional (guidance 0). Zatom: "nan" = unconditional.
 # Env: GEN (mattergen | zatom), CHUNK (default 64), MG_MODEL (default dft_band_gap),
-#      ZATOM_CKPT, ZATOM_ARGS (extra generate_conditional.py args, e.g. --num-nodes-file ...).
+#      ZATOM_CKPT, ZATOM_ARGS (extra generate_conditional.py args, e.g. --num-nodes-file ...),
+#      MG_NUM_ATOMS_JSON (MatterGen only: sample cell sizes from this {n_atoms: p} JSON instead of
+#      MatterGen's built-in <= 20-atom distribution, e.g. scripts/eval_bandgap/matbench_num_atoms.json).
 set -u
 SET=$1; GUID=$2; NPT=$3; shift 3; TARGETS="$@"
-REPO=/global/u1/g/gautama/projects/zatom
+REPO=${REPO:-/global/u1/g/gautama/projects/zatom}
 E=/pscratch/sd/g/gautama/zatom_eval; D=$E/$SET
 IMG=registry.nersc.gov/dasrepo/acmwhb/zatom:0.0.1
 MGENV=/pscratch/sd/g/gautama/envs/mattergen
 CHUNK=${CHUNK:-64}; MG_MODEL=${MG_MODEL:-dft_band_gap}; GEN=${GEN:-mattergen}
+MG_NUM_ATOMS_JSON=${MG_NUM_ATOMS_JSON:-}
+if [ -n "$MG_NUM_ATOMS_JSON" ]; then  # wrapper registers the custom size distribution
+  MG_GENERATE=(env MG_NUM_ATOMS_JSON=$MG_NUM_ATOMS_JSON $MGENV/bin/python $REPO/scripts/eval_bandgap/mattergen_generate_sized.py)
+else
+  MG_GENERATE=($MGENV/bin/mattergen-generate)
+fi
 export HF_HOME=/pscratch/sd/g/gautama/hf_cache
 mkdir -p $D/raw; cd $REPO
 log() { echo "[$(date +%F' '%T)] $*"; }
@@ -60,9 +68,9 @@ for t in $TARGETS; do
     rm -rf $out.tmp; mkdir -p $out.tmp
     if [ "$t" = none ]; then props=(); g=0; tb=null
     else props=(--properties_to_condition_on="{'dft_band_gap': $t}"); g=$GUID; tb=$t; fi
-    echo "{\"target_bandgap\": $tb, \"guidance\": $g, \"seed\": $seed, \"model\": \"$MG_MODEL\"}" > $out.tmp/chunk_meta.json
+    echo "{\"target_bandgap\": $tb, \"guidance\": $g, \"seed\": $seed, \"model\": \"$MG_MODEL\", \"num_atoms_json\": \"$MG_NUM_ATOMS_JSON\"}" > $out.tmp/chunk_meta.json
     log "generate $c ($bs structures, guidance $g, seed $seed)"
-    $MGENV/bin/mattergen-generate $out.tmp --pretrained-name=$MG_MODEL --batch_size=$bs --num_batches=1 \
+    "${MG_GENERATE[@]}" $out.tmp --pretrained-name=$MG_MODEL --batch_size=$bs --num_batches=1 \
       "${props[@]}" --diffusion_guidance_factor=$g --record_trajectories=False --seed=$seed \
       > $out.tmp/generate.log 2>&1
     rc=$?

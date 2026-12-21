@@ -43,6 +43,11 @@ def parse_args():
     p.add_argument("--cfg-scale", type=float, default=3.0)
     p.add_argument("--steps", type=int, default=100, help="ODE integration steps")
     p.add_argument("--architecture", default="tft_160M")
+    p.add_argument(
+        "--experiment",
+        default="lora_bandgap",
+        help="Experiment config the checkpoint was trained with (lora_bandgap | fullft_bandgap)",
+    )
     p.add_argument("--seed", type=int, default=42)
     p.add_argument(
         "--num-nodes-file", default=None,
@@ -56,13 +61,13 @@ def parse_args():
 
 
 def build_model(args):
-    """Instantiate the lit module from the lora_bandgap experiment config and load weights."""
+    """Instantiate the lit module from the checkpoint's experiment config and load weights."""
     register_custom_omegaconf_resolvers()
     initialize_config_dir(config_dir=str(ROOT / "configs"), version_base="1.3")
     cfg = compose(
         config_name="train_fm",
         overrides=[
-            "experiment=lora_bandgap",
+            f"experiment={args.experiment}",
             f"model/architecture={args.architecture}",
             # Compose API has no hydra runtime context, so anything that resolves
             # ${hydra:...} must be overridden explicitly.
@@ -94,7 +99,8 @@ def build_model(args):
     missing, unexpected = model.load_state_dict(state_dict, strict=False)
     # Only the newly added LoRA adapters (lora_B is zero-initialized, so they are a no-op) and
     # the band gap embedder may be absent, as when sampling the pretrained model.
-    bad_missing = [k for k in missing if "lora_" not in k and "band_gap_embedder" not in k]
+    new_modules = ("lora_", "band_gap_embedder", "band_gap_block_proj", "band_gap_output_proj")
+    bad_missing = [k for k in missing if not any(s in k for s in new_modules)]
     if bad_missing or unexpected:
         raise RuntimeError(
             f"Checkpoint does not fit the model: {len(bad_missing)} missing (e.g. {bad_missing[:3]}), "

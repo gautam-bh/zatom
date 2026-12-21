@@ -25,9 +25,21 @@ SETS = [  # (dir, description)
     ("sweep_cfg10", "fine-tuned, targets 3/4 eV, guidance 10.0"),
     ("ft_mp20_uncond0", "fine-tuned, MP20 sizes, uncond (NaN gap), no guidance"),
     ("ft_mp20_cfg3", "fine-tuned, MP20 sizes, targets 0.5-4 eV, guidance 3.0"),
+    ("fullft_e9_cfg3", "full fine-tune + per-block/output injection, epoch 9, MP20 sizes, 4 eV, guidance 3.0"),
+    ("fullft_e9_cfg1", "full fine-tune + per-block/output injection, epoch 9, MP20 sizes, 4 eV, no guidance"),
+    ("fullft_mp20_cfg3", "full fine-tune, best (epoch 9), MP20 sizes, targets 0.5-4 eV, guidance 3.0"),
+    ("fullft_mp20_cfg2", "full fine-tune, best (epoch 9), MP20 sizes, targets 0.5-4 eV, guidance 2.0"),
+    ("fullft_mp20_uncond0", "full fine-tune, best (epoch 9), MP20 sizes, uncond (NaN gap), no guidance"),
+    ("fullft_mb_cfg3", "full fine-tune, best (epoch 9), matbench sizes, 4 eV, guidance 3.0"),
+    ("fullft_mp20_cfg1", "full fine-tune, best (epoch 9), MP20 sizes, targets 0.5-4 eV, no guidance (1.0)"),
+    ("fullft_mp20_cfg5", "full fine-tune, best (epoch 9), MP20 sizes, targets 0.5-4 eV, guidance 5.0"),
+    ("fullft_mp20_cfg7", "full fine-tune, best (epoch 9), MP20 sizes, targets 3/4 eV, guidance 7.0"),
+    ("fullft_mb_cfg2", "full fine-tune, best (epoch 9), matbench sizes, 4 eV, guidance 2.0"),
+    ("fullft_mb_cfg5", "full fine-tune, best (epoch 9), matbench sizes, 4 eV, guidance 5.0"),
     ("mg_uncond", "MatterGen dft_band_gap, uncond (guidance 0)"),
     ("mg_cfg2", "MatterGen dft_band_gap, targets 0.5-4 eV, guidance 2.0"),
     ("mg_cfg4", "MatterGen dft_band_gap, targets 3/4 eV, guidance 4.0"),
+    ("mg_mb_cfg2", "MatterGen dft_band_gap, matbench sizes, 4 eV, guidance 2.0"),
 ]
 
 

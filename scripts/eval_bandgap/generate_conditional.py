@@ -1,4 +1,4 @@
-"""Generate band gap-conditioned crystal samples from a LoRA fine-tuned Zatom checkpoint.
+"""Generate property-conditioned crystal samples from a fine-tuned Zatom checkpoint.
 
 Sweeps a set of target band gaps, samples `num_per_target` structures for each via
 classifier-free guidance, and writes CIFs plus a manifest CSV recording each structure's
@@ -11,11 +11,21 @@ Run inside the zatom container (needs torch + the zatom package), on a GPU node:
         --out-dir $SCRATCH/zatom_eval/bandgap_gen \
         --targets 0.5 1.0 2.0 3.0 4.0 \
         --num-per-target 200 --batch-size 50 --cfg-scale 3.0
+
+Multi-property models (`--experiment multiprop`) take any subset of properties, each optional:
+
+    ... --cond band_gap=3.0 --cond e_above_hull=0 --cond chemical_system=Li-Fe-O \
+        --guidance 3.0                                  # one shared strength, or
+        --guidance band_gap=4 --guidance e_above_hull=2 --guidance chemical_system=2
+    ... --cond required_elements=Li --exclude Pb-Cd    # must contain Li; never Pb or Cd
+
+`--cond band_gap=X` replaces the `--targets` sweep with that single target.
 """
 
 import argparse
 import json
 import os
+import warnings
 from pathlib import Path
 
 import rootutils
@@ -30,6 +40,67 @@ from omegaconf import open_dict  # noqa: E402
 from zatom import register_custom_omegaconf_resolvers  # noqa: E402
 
 
+SCALAR_PROPERTIES = ("band_gap", "e_above_hull", "formation_energy_per_atom")
+ELEMENT_SET_PROPERTIES = ("chemical_system", "required_elements")
+# Label ranges seen in training (MP20 / matbench); a target outside is allowed, but warned about
+TRAINING_RANGE = {
+    "band_gap": (0.0, 18.0),
+    "e_above_hull": (0.0, 0.08),
+    "formation_energy_per_atom": (-5.2, 0.08),
+}
+
+
+def parse_elements(text: str) -> list[int]:
+    """`Li-Fe-O` -> atomic numbers [3, 26, 8]; raises ValueError naming any unknown symbol."""
+    from pymatgen.core.periodic_table import Element
+
+    numbers = []
+    for symbol in text.split("-"):
+        if not Element.is_valid_symbol(symbol):
+            raise ValueError(f"Unknown element symbol {symbol!r} in {text!r} (symbols are case-sensitive)")
+        numbers.append(Element(symbol).Z)
+    return numbers
+
+
+def parse_conditions(
+    conds: list[str], guidance: list[str]
+) -> tuple[dict[str, float | list[int]], float | dict[str, float] | None]:
+    """Parse `--cond NAME=VALUE` and `--guidance S | NAME=S` arguments.
+
+    Returns:
+        ({property: float or atomic numbers}, shared strength, per-property dict, or None).
+    """
+    parsed: dict[str, float | list[int]] = {}
+    for item in conds:
+        name, _, value = item.partition("=")
+        if name in SCALAR_PROPERTIES:
+            parsed[name] = float(value)
+            low, high = TRAINING_RANGE[name]
+            if not low <= parsed[name] <= high:
+                warnings.warn(f"{name}={parsed[name]} is outside the training range [{low}, {high}]")
+        elif name in ELEMENT_SET_PROPERTIES:
+            parsed[name] = parse_elements(value)
+        else:
+            raise ValueError(
+                f"Unknown property {name!r}; expected one of {SCALAR_PROPERTIES + ELEMENT_SET_PROPERTIES}"
+            )
+    if "chemical_system" in parsed and "required_elements" in parsed:
+        outside = set(parsed["required_elements"]) - set(parsed["chemical_system"])
+        if outside:
+            warnings.warn(f"required elements {sorted(outside)} are not in the chemical system")
+
+    strength: float | dict[str, float] | None = None
+    if guidance:
+        named = ["=" in g for g in guidance]
+        if all(named):
+            strength = {g.split("=")[0]: float(g.split("=")[1]) for g in guidance}
+        elif not any(named) and len(guidance) == 1:
+            strength = float(guidance[0])
+        else:
+            raise ValueError("Give one shared --guidance S, or one --guidance NAME=S per property")
+    return parsed, strength
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ckpt", required=True, help="Path to the LoRA fine-tuned checkpoint")
@@ -40,7 +111,17 @@ def parse_args():
     )
     p.add_argument("--num-per-target", type=int, default=200)
     p.add_argument("--batch-size", type=int, default=50)
-    p.add_argument("--cfg-scale", type=float, default=3.0)
+    p.add_argument("--cfg-scale", type=float, default=3.0, help="Shared guidance (if no --guidance)")
+    p.add_argument(
+        "--cond", action="append", default=[], metavar="NAME=VALUE",
+        help="Set a property (repeatable): band_gap, e_above_hull, formation_energy_per_atom, "
+        "chemical_system (exact, e.g. Li-Fe-O), required_elements (e.g. Li)",
+    )
+    p.add_argument(
+        "--guidance", action="append", default=[], metavar="S | NAME=S",
+        help="Shared guidance strength, or one per set property (repeatable)",
+    )
+    p.add_argument("--exclude", default=None, help="Elements never to sample, e.g. Pb-Cd")
     p.add_argument("--steps", type=int, default=100, help="ODE integration steps")
     p.add_argument("--architecture", default="tft_160M")
     p.add_argument(
@@ -99,7 +180,7 @@ def build_model(args):
     missing, unexpected = model.load_state_dict(state_dict, strict=False)
     # Only the newly added LoRA adapters (lora_B is zero-initialized, so they are a no-op) and
     # the band gap embedder may be absent, as when sampling the pretrained model.
-    new_modules = ("lora_", "band_gap_embedder", "band_gap_block_proj", "band_gap_output_proj")
+    new_modules = ("lora_", "_embedder.", "_block_proj.", "_output_proj.")
     bad_missing = [k for k in missing if not any(s in k for s in new_modules)]
     if bad_missing or unexpected:
         raise RuntimeError(
@@ -143,22 +224,48 @@ def main():
         num_nodes_bincount = torch.bincount(torch.load(args.num_nodes_file, map_location="cpu"))
     mask_token_index = model.hparams.sampling.mask_token_index
 
+    fixed, guidance = parse_conditions(args.cond, args.guidance)
+    cfg_scale = guidance if guidance is not None else args.cfg_scale
+    excluded = parse_elements(args.exclude) if args.exclude else None
+    targets = [fixed.pop("band_gap")] if "band_gap" in fixed else args.targets
+    num_elements = model.model.vocab_size
+
+    def condition_tensors(bs, target):
+        tensors = {}
+        if "band_gap" in model.model.model.property_names:
+            tensors["band_gap"] = torch.full((bs,), float(target), device=args.device)
+        for name, value in fixed.items():
+            if name in ELEMENT_SET_PROPERTIES:
+                multihot = torch.zeros(bs, num_elements, device=args.device)
+                multihot[:, value] = 1.0
+                tensors[name] = multihot
+            else:
+                tensors[name] = torch.full((bs,), float(value), device=args.device)
+        return tensors
+
+    def describe(name, value):
+        if name in ELEMENT_SET_PROPERTIES:
+            from pymatgen.core.periodic_table import Element
+
+            return "-".join(Element.from_Z(z).symbol for z in value)
+        return value
+
     rows = []
     sample_id = 0
-    for target in args.targets:
+    for target in targets:
         remaining = args.num_per_target
         while remaining > 0:
             bs = min(args.batch_size, remaining)
-            band_gap = torch.full((bs,), float(target), device=args.device)
             out, batch = model.sample_and_decode(
                 num_nodes_bincount=num_nodes_bincount,
                 spacegroups_bincount=spacegroups_bincount,
                 batch_size=bs,
-                cfg_scale=args.cfg_scale,
+                cfg_scale=cfg_scale,
                 dataset_index=model.dataset_to_index[dataset],
                 dataset_idx=model.dataset_to_idx[dataset],
                 steps=args.steps,
-                band_gap=band_gap,
+                conditions=condition_tensors(bs, target),
+                excluded_elements=excluded,
             )
 
             # Decode per-structure arrays (mirrors ZatomLitModule.sample_generation_examples)
@@ -179,6 +286,7 @@ def main():
                     "num_atoms": num_atom,
                     "cif": str(cif_path),
                     "decode_ok": False,
+                    **{f"cond_{n}": describe(n, v) for n, v in fixed.items()},
                 }
                 try:
                     from pymatgen.core import Lattice, Structure
@@ -208,9 +316,11 @@ def main():
         json.dumps(
             {
                 "ckpt": os.path.abspath(args.ckpt),
-                "targets": args.targets,
+                "targets": targets,
+                "conditions": {n: describe(n, v) for n, v in fixed.items()},
+                "excluded_elements": args.exclude,
                 "num_per_target": args.num_per_target,
-                "cfg_scale": args.cfg_scale,
+                "cfg_scale": cfg_scale,
                 "steps": args.steps,
                 "seed": args.seed,
                 "architecture": args.architecture,

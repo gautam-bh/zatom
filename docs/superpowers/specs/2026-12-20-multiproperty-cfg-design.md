@@ -1,6 +1,6 @@
 # Multi-property conditional generation for Zatom-1-L: design
 
-Status: reviewed, awaiting user approval (2026-12-20)
+Status: approved by the user (2026-12-20)
 
 ## Intent
 
@@ -17,7 +17,7 @@ contributes nothing, exactly as a NaN band gap does today. The point is scalabil
 plans to add more conditions over time (dielectric constant and transport proxies are candidates),
 each as one more module, without redesigning or retraining from scratch.
 
-## First version: four properties
+## First version: five properties
 
 | Property | Kind | Training labels |
 |---|---|---|
@@ -25,13 +25,14 @@ each as one more module, without redesigning or retraining from scratch.
 | `e_above_hull` (eV/atom) | scalar | MP20 only |
 | `formation_energy_per_atom` (eV/atom) | scalar | MP20 only |
 | `chemical_system` (exact set of elements) | multi-hot over elements | every structure (computed from its composition) |
+| `required_elements` (must contain these, others free) | multi-hot over elements | every structure: a random non-empty subset of its own elements, resampled each time it is seen |
 
 MP20 labels come from the public `all.csv` already used by `zatom/data/components/mp20_dataset.py`
 (Hugging Face `chaitjo/MP20_ADiT`, `raw/all.csv`). It has columns `material_id`,
 `formation_energy_per_atom`, `band_gap`, `e_above_hull` and `elements`, with no missing values in
 45,229 rows. Its `material_id`s match the `id`s in our processed `data/mp_20/processed/mp20.pt`
 (checked on the first rows; the builder should verify all of them match). Matbench structures have no Materials Project ID, so
-they carry only band gap and chemical system. Everything else is marked missing.
+they carry only band gap, chemical system and required elements. Everything else is marked missing.
 
 Known data limits, to be stated in results:
 - MP20 was filtered to near-stable structures. `e_above_hull` spans only 0–0.08 eV/atom (median
@@ -90,7 +91,11 @@ Known data limits, to be stated in results:
 - **Chemical system** means the exact element set (the structure contains those elements and no
   others), as in MatterGen. It's encoded as a multi-hot vector over the model's element vocabulary,
   then an MLP of the same shape as the scalar embedder's, with input width = vocabulary size.
-  "No elements" means unset. "Must include Li, others free" is not in this version.
+  "No elements" means unset. "Must include Li, others free" is the separate `required_elements`
+  property (added by the user after review). It uses the same encoding and module shape as `chemical_system`, and
+  is trained on random non-empty subsets of each structure's elements (subset size uniform from 1 to
+  the element count, then elements chosen uniformly; my call). Setting both is allowed; a required
+  set that isn't contained in the exact set is the user's contradiction, and the sampler should warn.
 - **Scalar normalisation:** the new scalars are standardised (shift and scale from training-set
   statistics, stored with the model) before their embedder, because `e_above_hull` lives on a
   0–0.08 scale that a raw `Linear(1, ·)` barely sees. Band gap keeps its current handling, so the
@@ -125,12 +130,19 @@ Known data limits, to be stated in results:
 - Adding a fifth property later is a config entry, a label source and a top-up run, with no
   architecture change.
 
+- **Excluded elements (sampler only, no training; user-approved).** A list of elements that
+  can never be drawn. Their atom-type logits are set to −inf at every unmasking step. Works with or
+  without any conditioning.
+
 ## Non-goals (this version)
 
 - RL or reward fine-tuning. That's a separate project that comes next, built on the band-gap model.
 - Dielectric constant, effective mass, Seebeck and other later properties.
 - Stability or formation-energy labels for large (>20 atom) structures.
-- Partial chemistry constraints ("includes Li").
+- Pinning atoms to an element during sampling (GACE-style inpainting): a possible later sampler option, and a
+  baseline for `required_elements`.
+- Training on Alex-MP-20 (MatterGen's ~600k-structure set). Planned as stage 2: a top-up of the v1
+  model once v1 is verified, plus a novelty check against Alexandria.
 
 ## Anti-goals (failure even if it runs)
 
@@ -150,7 +162,7 @@ Known data limits, to be stated in results:
   1. band gap only, compared with `fullft_mp20_cfg5`, to check for regression;
   2. `e_above_hull = 0` alone;
   3. band gap targets plus `e_above_hull = 0`;
-  4. a few chemical systems;
+  4. a few chemical systems, and a few required-element sets (e.g. Li alone), the latter reporting the fraction containing every required element;
   5. formation-energy targets;
   6. one combined three-property set, in both guidance modes.
 - Report candidates (valid, unique, novel vs matbench and MP20, metastable, and on target in every

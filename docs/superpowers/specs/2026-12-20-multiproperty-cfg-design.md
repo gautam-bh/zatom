@@ -100,10 +100,15 @@ Known data limits, to be stated in results:
   statistics, stored with the model) before their embedder, because `e_above_hull` lives on a
   0–0.08 scale that a raw `Linear(1, ·)` barely sees. Band gap keeps its current handling, so the
   epoch-9 weights stay valid.
-- **Dropout:** each property is dropped independently with p = 0.1, as band gap is today, plus a
-  joint "drop everything" with p = 0.1 per sample, which also nulls the dataset token (decision
-  6). Without the joint drop, the all-null state that shared guidance queries would almost never
-  appear on MP20, at about 0.1⁴. The dataset token's own existing dropout (0.1) stays as it is.
+- **Dropout:** each property is dropped independently, plus a joint "drop everything" with
+  p = 0.1 per sample, which also nulls the dataset token (decision 6). The dataset token's own
+  existing dropout (0.1) stays as it is.
+  - Revised 2026-12-21 after the final review: band gap, energy above hull and formation energy
+    drop with p = 0.3; chemical system and required elements with p = 0.5. At the original 0.1
+    for every property, single-property states were rare (band gap only on ~0.8% of matbench
+    samples; energy above hull only about twice per epoch), so shared guidance with one property
+    set would query states training almost never produced. Now band gap only is ~16% of matbench
+    samples, and each numeric property is still used as a condition ~63% of the time.
 - **Training data mix:** matbench_mp_gap train split plus the MP20 train split. MP20 uses its
   existing indices in `joint_datamodule.py` (first 27,138 rows train, next 9,046 val, rest test).
   Validation tracks both. The builder picks the sampling ratio so that MP20 is neither swamped nor

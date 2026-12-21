@@ -35,34 +35,37 @@ model:
   required_pretrained_properties: [band_gap]
   architecture:
     band_gap_embedder: null
+    # Per-property CFG dropout (decided 2026-12-21): 0.3 for the numeric properties, 0.5 for the
+    # element sets (known for every structure and overlapping), so single- and partial-property
+    # states are common in training (e.g. band gap only ~16% of matbench samples, vs 0.8% at 0.1).
     property_embedders:
       band_gap:
         _target_: zatom.models.architectures.transformer.property_embedders.ScalarPropertyEmbedder
         hidden_size: ${model.architecture.hidden_size}
-        dropout_prob: 0.1
+        dropout_prob: 0.3
       # shift / scale: MP20 train-split mean / std (scripts/multiprop/mp20_label_stats.py)
       e_above_hull:
         _target_: zatom.models.architectures.transformer.property_embedders.ScalarPropertyEmbedder
         hidden_size: ${model.architecture.hidden_size}
-        dropout_prob: 0.1
+        dropout_prob: 0.3
         shift: 0.0175
         scale: 0.0233
       formation_energy_per_atom:
         _target_: zatom.models.architectures.transformer.property_embedders.ScalarPropertyEmbedder
         hidden_size: ${model.architecture.hidden_size}
-        dropout_prob: 0.1
+        dropout_prob: 0.3
         shift: -1.2198
         scale: 1.0294
       chemical_system:
         _target_: zatom.models.architectures.transformer.property_embedders.ElementSetEmbedder
         hidden_size: ${model.architecture.hidden_size}
         num_elements: ${model.architecture.max_num_elements}
-        dropout_prob: 0.1
+        dropout_prob: 0.5
       required_elements:
         _target_: zatom.models.architectures.transformer.property_embedders.ElementSetEmbedder
         hidden_size: ${model.architecture.hidden_size}
         num_elements: ${model.architecture.max_num_elements}
-        dropout_prob: 0.1
+        dropout_prob: 0.5
     multimodal_model:
       band_gap_per_block: false
       band_gap_output: false

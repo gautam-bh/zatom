@@ -94,3 +94,38 @@ def test_checkpoint_without_band_gap_weights_is_refused(datamodule):
     checkpoint["state_dict"] = {k: v for k, v in checkpoint["state_dict"].items() if "band_gap" not in k}
     with pytest.raises(RuntimeError, match="band_gap"):
         model.on_load_checkpoint(checkpoint)
+
+
+DROPOUT = {
+    "band_gap": 0.3,
+    "e_above_hull": 0.3,
+    "formation_energy_per_atom": 0.3,
+    "chemical_system": 0.5,
+    "required_elements": 0.5,
+}
+
+
+def test_dropout_rates(cfg, datamodule):
+    """Numeric properties drop 0.3 and the element sets 0.5 (user decision 2026-12-21), so
+    single- and partial-property states are common in training; joint drop stays 0.1."""
+    trunk = build_model(cfg).model.model
+    for name, p in DROPOUT.items():
+        assert getattr(trunk, f"{name}_embedder").dropout_prob == p, name
+    assert trunk.joint_drop_prob == 0.1
+
+
+def test_band_gap_only_state_is_common(cfg, datamodule):
+    """On a matbench-like sample (band gap + both element sets known), "only band gap kept" should
+    occur ~0.7 * 0.5 * 0.5 = 17.5% of the time before the joint drop (it was 0.8% at p = 0.1)."""
+    trunk = build_model(cfg).model.model
+    trunk.train()
+    n = 20000
+    torch.manual_seed(0)
+    elements = torch.zeros(n, 100)
+    elements[:, [3, 8]] = 1.0
+    kept = {}
+    for name, x in (("band_gap", torch.full((n,), 2.0)), ("chemical_system", elements), ("required_elements", elements)):
+        emb = getattr(trunk, f"{name}_embedder")(x, train=True)
+        kept[name] = emb.abs().sum(-1) > 0
+    only_band_gap = (kept["band_gap"] & ~kept["chemical_system"] & ~kept["required_elements"]).float().mean()
+    assert abs(only_band_gap.item() - 0.175) < 0.015, only_band_gap

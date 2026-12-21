@@ -43,3 +43,4 @@ Task 6: complete (commits up to c1254f4, tests: bash scripts/perlmutter/predeplo
 Task 7: complete (commits up to c1254f4, tests: bash scripts/perlmutter/predeploy.sh → 120 passed, 2 skipped; .predeploy_ok = c1254f4)
 Task 8: complete (commits up to c1254f4, tests: bash scripts/perlmutter/predeploy.sh → 120 passed, 2 skipped; .predeploy_ok = c1254f4)
 Task 8: resume retry restored from 0-4.ckpt again, OOM again (shared login GPU); continuation to step 8 left to the sbatch smoke
+Final: user decision 2026-12-21 resolves Important #3: dropout 0.3 for band_gap/e_above_hull/formation_energy_per_atom, 0.5 for chemical_system/required_elements (user wrote '0.3 for those 2, 0.5 for the other' after agreeing to this recommendation; read as the recommendation) — test_dropout_rates, test_band_gap_only_state_is_common RED→GREEN

@@ -78,3 +78,19 @@ def test_epoch9_checkpoint_loads_without_its_training_state(datamodule):
     state = model.state_dict()
     for key, value in band_gap_before.items():
         assert torch.equal(state[key], value), key
+
+
+def test_config_requires_band_gap_from_the_checkpoint(cfg):
+    assert list(cfg.model.required_pretrained_properties) == ["band_gap"]
+
+
+@pytest.mark.skipif(not os.path.exists(E9), reason="fullft_bandgap epoch-9 checkpoint not on scratch")
+def test_checkpoint_without_band_gap_weights_is_refused(datamodule):
+    """Pointing the run at a checkpoint without band gap weights (e.g. the base model) must not
+    silently train band gap from scratch (spec anti-goal)."""
+    model = build_model(compose_cfg(["experiment=multiprop"], tiny=False))
+    model = attach_stub_trainer(model, datamodule, ckpt_path=E9, pretrained_ckpt_path=E9)
+    checkpoint = torch.load(E9, map_location="cpu", weights_only=False)
+    checkpoint["state_dict"] = {k: v for k, v in checkpoint["state_dict"].items() if "band_gap" not in k}
+    with pytest.raises(RuntimeError, match="band_gap"):
+        model.on_load_checkpoint(checkpoint)

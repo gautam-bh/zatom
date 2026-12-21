@@ -101,13 +101,36 @@ def parse_conditions(
     return parsed, strength
 
 
+DEFAULT_BAND_GAP_TARGETS = [0.5, 1.0, 2.0, 3.0, 4.0]
+
+
+def resolve_targets(
+    targets: list[float] | None, fixed: dict, property_names: list[str]
+) -> list[float]:
+    """Band gap targets to sweep; [nan] = band gap unset (unconditioned in that property).
+
+    A band gap model always sweeps (its only condition). A multi-property model conditions on
+    band gap only when asked, via `--cond band_gap=X` or an explicit `--targets` list.
+    """
+    if targets is not None and "band_gap" in fixed:
+        raise ValueError("Give band gap as --cond band_gap=X or --targets, not both")
+    if "band_gap" in fixed:
+        return [float(fixed["band_gap"])]
+    if targets is not None:
+        return list(targets)
+    if list(property_names) == ["band_gap"]:
+        return list(DEFAULT_BAND_GAP_TARGETS)
+    return [float("nan")]
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ckpt", required=True, help="Path to the LoRA fine-tuned checkpoint")
     p.add_argument("--out-dir", required=True, help="Output directory for CIFs + manifest")
     p.add_argument(
-        "--targets", type=float, nargs="+", default=[0.5, 1.0, 2.0, 3.0, 4.0],
-        help="Target band gaps in eV",
+        "--targets", type=float, nargs="+", default=None,
+        help="Target band gaps in eV (default: 0.5 1 2 3 4 for band gap models; none, i.e. band gap "
+        "unconditioned, for multi-property models)",
     )
     p.add_argument("--num-per-target", type=int, default=200)
     p.add_argument("--batch-size", type=int, default=50)
@@ -227,12 +250,14 @@ def main():
     fixed, guidance = parse_conditions(args.cond, args.guidance)
     cfg_scale = guidance if guidance is not None else args.cfg_scale
     excluded = parse_elements(args.exclude) if args.exclude else None
-    targets = [fixed.pop("band_gap")] if "band_gap" in fixed else args.targets
+    property_names = list(model.model.model.property_names)
+    targets = resolve_targets(args.targets, fixed, property_names)
+    fixed.pop("band_gap", None)
     num_elements = model.model.vocab_size
 
     def condition_tensors(bs, target):
         tensors = {}
-        if "band_gap" in model.model.model.property_names:
+        if target == target:  # not NaN: band gap is set
             tensors["band_gap"] = torch.full((bs,), float(target), device=args.device)
         for name, value in fixed.items():
             if name in ELEMENT_SET_PROPERTIES:

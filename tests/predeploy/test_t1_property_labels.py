@@ -145,3 +145,18 @@ def test_dense_batch_carries_every_property(datamodule, matbench_batch):
     assert ((req > 0) <= (cs > 0)).all() and (req.sum(-1) >= 1).all()
     # the band-gap-only model gets no new keys
     assert "chemical_system" not in d_old.keys()
+
+
+def test_qm9_sample_collates_with_mp20_labels(table):
+    """QM9 (or any dataset) must carry `props` too: PyG collate raises KeyError on a batch whose
+    first sample has `props` and a later one does not (MP20 + QM9 is the pretraining mix)."""
+    from torch_geometric.data import Batch, Data
+
+    from zatom.data.joint_datamodule import qm9_custom_transform
+
+    raw = Data(z=torch.tensor([6, 1, 1, 1, 1]), pos=torch.randn(5, 3), name="gdb_1", y=torch.zeros(1, 19))
+    qm9 = qm9_custom_transform(raw, removeHs=True)
+    assert qm9.props.shape == (1, 3) and torch.isnan(qm9.props).all()
+    mp20 = Data(props=torch.zeros(1, 3), num_nodes=2)
+    batch = Batch.from_data_list([mp20, Data(props=qm9.props, num_nodes=1)])
+    assert batch.props.shape == (2, 3)

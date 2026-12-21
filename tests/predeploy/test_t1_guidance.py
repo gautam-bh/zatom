@@ -187,3 +187,17 @@ def test_excluded_elements_never_sampled(model):
 def test_excluded_in_chemical_system_raises(model):
     with pytest.raises(ValueError, match="excluded"):
         _sample(model, 2.0, {"chemical_system": _elements(3, 8)}, excluded=[8])
+
+
+def test_condition_the_model_does_not_have_raises(model):
+    with pytest.raises(ValueError, match="density"):
+        _sample(model, 2.0, {"density": torch.ones(B)})
+
+
+def test_band_gap_only_model_rejects_other_conditions(datamodule):
+    """A fullft_bandgap model given a chemical system must refuse, not sample unconditioned."""
+    m = attach_stub_trainer(build_model(compose_cfg(["experiment=fullft_bandgap"])), datamodule)
+    m.eval()
+    m.max_num_nodes = 8
+    with pytest.raises(ValueError, match="chemical_system"):
+        _sample(m, 2.0, {"chemical_system": _elements(3, 8)})

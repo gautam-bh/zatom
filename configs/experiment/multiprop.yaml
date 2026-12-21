@@ -30,6 +30,9 @@ data:
         proportion: 1.0
 
 model:
+  # Band gap was learned in the epoch-9 run: refuse a checkpoint without it rather than silently
+  # training it from scratch. Only the four new properties' modules may be missing.
+  required_pretrained_properties: [band_gap]
   architecture:
     band_gap_embedder: null
     property_embedders:

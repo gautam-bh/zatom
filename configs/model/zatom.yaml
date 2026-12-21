@@ -59,3 +59,4 @@ task_name: ${task_name}
 # conditional-generation finetunes (e.g. LoRA band gap) need `generative`.
 finetune_loss: aux_only
 finetune_aux_loss_weight: 0.1 # weight on the auxiliary losses under `generative+aux`
+required_pretrained_properties: null # conditioning properties whose modules the pretrained checkpoint must contain

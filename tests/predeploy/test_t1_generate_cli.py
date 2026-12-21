@@ -63,3 +63,20 @@ def test_out_of_range_scalar_warns():
 
 def test_parse_exclude():
     assert gen.parse_elements("Pb-Cd") == [82, 48]
+
+
+MULTI = ["band_gap", "e_above_hull", "formation_energy_per_atom", "chemical_system", "required_elements"]
+
+
+def test_band_gap_unset_on_multiprop_model_means_unconditioned():
+    """`--cond e_above_hull=0` alone must not turn into a band gap sweep (spec: absent = unset)."""
+    targets = gen.resolve_targets(None, {"e_above_hull": 0.0}, MULTI)
+    assert len(targets) == 1 and targets[0] != targets[0]  # [nan]
+
+
+def test_band_gap_targets():
+    assert gen.resolve_targets(None, {"band_gap": 3.0}, MULTI) == [3.0]
+    assert gen.resolve_targets([1.0, 2.0], {}, MULTI) == [1.0, 2.0]  # explicit sweep
+    assert gen.resolve_targets(None, {}, ["band_gap"]) == [0.5, 1.0, 2.0, 3.0, 4.0]  # band gap model
+    with pytest.raises(ValueError):
+        gen.resolve_targets([1.0], {"band_gap": 3.0}, MULTI)  # both forms

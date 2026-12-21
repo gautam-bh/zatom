@@ -22,6 +22,8 @@ for s in SETS:
     a["meta"] = a["metastable"].fillna(False).astype(bool)
     a["okA"] = ((a.alignn - a.target_bandgap).abs() <= 0.5) & (a.alignn >= 0.1)
     a["okM"] = ((a.megnet - a.target_bandgap).abs() <= 0.5) & (a.megnet >= 0.1)
+    unset = a.target_bandgap.isna()  # multi-property sets without a band gap condition
+    a.loc[unset, "okA"] = True; a.loc[unset, "okM"] = True
     condp = f"{d}/manifest_conditions.csv"
     if os.path.exists(condp):  # every other conditioned property must be on target too
         c = pd.read_csv(condp).set_index("id")
@@ -32,8 +34,8 @@ for s in SETS:
     rows.append(dict(set=s, gen=n, valid=v, uniq=u, novel_mb=nv, meta=len(me), meta_known_mp20=len(me)-len(mn),
                      meta_novel=len(mn), hitA=mn.okA.sum(), hitM=mn.okM.sum(), hitBoth=(mn.okA & mn.okM).sum(),
                      metaAnyNov_hitA=me.okA.sum()))
-    for t, g in mn.groupby("target_bandgap"):
-        per.append(dict(set=s, target=t, gen=(f.target_bandgap == t).sum(), meta_novel=len(g),
+    for t, g in mn.groupby("target_bandgap", dropna=False):
+        per.append(dict(set=s, target=t, gen=((f.target_bandgap == t) | (f.target_bandgap.isna() & pd.isna(t))).sum(), meta_novel=len(g),
                         hitA=g.okA.sum(), hitM=g.okM.sum(), hitBoth=(g.okA & g.okM).sum()))
 pd.set_option("display.width", 250)
 r = pd.DataFrame(rows); r["hitA_%gen"] = (100*r.hitA/r.gen).round(1); r["hitBoth_%gen"] = (100*r.hitBoth/r.gen).round(1)

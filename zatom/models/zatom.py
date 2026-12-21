@@ -105,6 +105,7 @@ class Zatom(LightningModule):
         task_name: TASK_NAMES,
         finetune_loss: FINETUNE_LOSSES = "aux_only",
         finetune_aux_loss_weight: float = 0.1,
+        required_pretrained_properties: List[str] | None = None,
     ) -> None:
         super().__init__()
 
@@ -1450,8 +1451,11 @@ class Zatom(LightningModule):
 
         if band_gap is not None:
             dense_batch["band_gap"] = band_gap.to(device=self.device, dtype=torch.float32)
-        for name, value in (conditions or {}).items():
-            dense_batch[name] = value.to(device=self.device, dtype=torch.float32)
+        # Conditions go to the sampler, which raises on any property the model does not have
+        conditions = {
+            name: value.to(device=self.device, dtype=torch.float32)
+            for name, value in (conditions or {}).items()
+        }
 
         # Sample modalities
         sampled_x_1, _ = self.model.sample(
@@ -1459,6 +1463,7 @@ class Zatom(LightningModule):
             steps=steps,
             cfg_scale=cfg_scale,
             use_cfg=use_cfg and (isinstance(cfg_scale, dict) or cfg_scale != 0.0),
+            conditions=conditions,
             excluded_elements=excluded_elements,
         )
 
@@ -1654,7 +1659,11 @@ class Zatom(LightningModule):
         if finetuning and init_run:
             # Conditioning properties' modules are named `{name}_embedder` / `_block_proj` /
             # `_output_proj` (band gap included, so band gap fine-tunes still pass)
+            # `required_pretrained_properties` must come from the checkpoint (e.g. band gap when
+            # adding properties on top of the band gap fine-tune); only the rest may be new.
             property_names = getattr(self.model.model, "property_names", None) or ["band_gap"]
+            required = set(self.hparams.get("required_pretrained_properties") or [])
+            property_names = [name for name in property_names if name not in required]
             newly_added = (
                 ".lora_A.",
                 ".lora_B.",

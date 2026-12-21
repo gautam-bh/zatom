@@ -82,8 +82,9 @@ def qm9_custom_transform(data: Data, removeHs: bool = True) -> Data:
         atoms_to_keep = data.z != 1
         num_atoms = atoms_to_keep.sum().item()
 
-    # PyG object attributes consistent with CrystalDataset
-    return Data(
+    # PyG object attributes consistent with CrystalDataset. Every dataset carries `props` (NaN =
+    # unknown): PyG collate fails on a batch mixing samples with and without it.
+    return nan_props_transform(Data(
         id=f"qm9_{data.name}",
         atom_types=data.z[atoms_to_keep],
         pos=data.pos[atoms_to_keep],
@@ -103,7 +104,7 @@ def qm9_custom_transform(data: Data, removeHs: bool = True) -> Data:
         y=data.y,
         charge=torch.tensor(0, dtype=torch.float32),
         spin=torch.tensor(0, dtype=torch.long),
-    )
+    ))
 
 
 @typecheck
@@ -401,10 +402,13 @@ class JointDataModule(LightningDataModule):
                 root=self.hparams.datasets.omol25.root,
                 split="train",
                 subset=self.hparams.datasets.omol25.subset,
+                transform=nan_props_transform,  # every dataset carries `props`, see qm9 above
             )  # .shuffle()
-            self.omol25_val_dataset = OMol25(root=self.hparams.datasets.omol25.root, split="val")
+            self.omol25_val_dataset = OMol25(
+                root=self.hparams.datasets.omol25.root, split="val", transform=nan_props_transform
+            )
             self.omol25_test_dataset = OMol25(
-                root=self.hparams.datasets.omol25.root, split="test"
+                root=self.hparams.datasets.omol25.root, split="test", transform=nan_props_transform
             )
         else:
             self.omol25_train_dataset = []
@@ -545,16 +549,19 @@ class JointDataModule(LightningDataModule):
                 root=self.hparams.datasets.mptrj.root,
                 load=True,
                 split="train",
+                transform=nan_props_transform,  # every dataset carries `props`
             )  # .shuffle()
             self.mptrj_val_dataset = MPtrj(
                 root=self.hparams.datasets.mptrj.root,
                 load=True,
                 split="val",
+                transform=nan_props_transform,  # every dataset carries `props`
             )
             self.mptrj_test_dataset = MPtrj(
                 root=self.hparams.datasets.mptrj.root,
                 load=True,
                 split="test",
+                transform=nan_props_transform,  # every dataset carries `props`
             )
         else:
             self.mptrj_train_dataset = []

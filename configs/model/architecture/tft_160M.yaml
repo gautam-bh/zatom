@@ -155,3 +155,4 @@ lora_rank: 0          # 0 = disabled; set > 0 to enable LoRA adapters
 lora_alpha: 8.0
 lora_target_modules: []  # e.g. [q_proj, k_proj, v_proj, o_proj]
 band_gap_embedder: null  # set via lora_bandgap experiment config
+property_embedders: null  # {name: embedder}; set via the multiprop experiment config

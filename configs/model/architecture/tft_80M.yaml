@@ -155,3 +155,4 @@ lora_rank: 0
 lora_alpha: 8.0
 lora_target_modules: []
 band_gap_embedder: null
+property_embedders: null  # {name: embedder}; set via the multiprop experiment config

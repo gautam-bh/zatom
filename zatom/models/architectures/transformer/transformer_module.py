@@ -1,7 +1,7 @@
 """Adapted from https://github.com/carlosinator/tabasco."""
 
 from functools import partial
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -64,6 +64,16 @@ class TransformerModule(nn.Module):
         band_gap_output: Also add the band gap embedding to the trunk's output, through one more
             zero-initialized projection, so the decoders (which read the trunk output) see the
             condition directly rather than only through what the trunk kept of it.
+        property_embedders: Conditioning properties as {name: embedder}, the multi-property form
+            of `band_gap_embedder` (give one or the other). Each property is added to the input
+            conditioning and, with the flags below, to every block and to the trunk output,
+            through its own zero-initialized projections. A null value embeds to zero and so adds
+            nothing anywhere: every property is independently optional.
+        property_per_block: The multi-property form of `band_gap_per_block`.
+        property_output: The multi-property form of `band_gap_output`.
+        joint_drop_prob: Training probability of nulling every property and the dataset token
+            together (on top of each embedder's own dropout), so the fully unconditional state
+            that shared classifier-free guidance queries is well covered.
     """
 
     @typecheck
@@ -103,6 +113,10 @@ class TransformerModule(nn.Module):
         band_gap_input: bool = True,
         band_gap_per_block: bool = False,
         band_gap_output: bool = False,
+        property_embedders: Optional[Mapping[str, nn.Module]] = None,
+        property_per_block: bool = False,
+        property_output: bool = False,
+        joint_drop_prob: float = 0.0,
         **kwargs,
     ):
         super().__init__()
@@ -136,15 +150,30 @@ class TransformerModule(nn.Module):
 
         self.dataset_embedder = dataset_embedder
         self.spacegroup_embedder = spacegroup_embedder
-        self.band_gap_embedder = band_gap_embedder
-        self.band_gap_input = band_gap_input
-        self.band_gap_per_block = band_gap_per_block
-        self.band_gap_output = band_gap_output
-        for flag in ("band_gap_per_block", "band_gap_output"):
-            if getattr(self, flag) and band_gap_embedder is None:
-                raise ValueError(f"`{flag}` needs a `band_gap_embedder`.")
-        if band_gap_per_block and implementation != "modern_transformer":
-            raise ValueError("`band_gap_per_block` is only implemented for `modern_transformer`.")
+        # Conditioning properties, each optional and independent. The band gap arguments are the
+        # single-property form used by `lora_bandgap` / `fullft_bandgap`.
+        if band_gap_embedder is not None:
+            if property_embedders:
+                raise ValueError("Give either `band_gap_embedder` or `property_embedders`, not both.")
+            property_embedders = {"band_gap": band_gap_embedder}
+            property_per_block, property_output = band_gap_per_block, band_gap_output
+            property_input = band_gap_input
+        else:
+            property_embedders = dict(property_embedders or {})
+            property_input = True
+        self.property_names = list(property_embedders)
+        for name, embedder in property_embedders.items():
+            # Registered by name (`band_gap_embedder`, ...) so band gap checkpoints keep their keys
+            setattr(self, f"{name}_embedder", embedder)
+        self.property_input = property_input
+        self.property_per_block = property_per_block
+        self.property_output = property_output
+        self.joint_drop_prob = joint_drop_prob
+        for flag in ("property_per_block", "property_output"):
+            if getattr(self, flag) and not self.property_names:
+                raise ValueError(f"`{flag}` needs at least one property embedder.")
+        if property_per_block and implementation != "modern_transformer":
+            raise ValueError("`property_per_block` is only implemented for `modern_transformer`.")
 
         self.atom_type_embed = nn.Embedding(atom_dim, hidden_dim)
         self.pos_embed = nn.Linear(spatial_dim, hidden_dim, bias=False)
@@ -321,17 +350,64 @@ class TransformerModule(nn.Module):
             log.info(f"Initializing weights via {self.custom_weight_init} method.")
             self.apply(self._custom_weight_init)
 
-        # Created after the custom init so it cannot overwrite their zero initialization
-        if self.band_gap_per_block:
-            self.band_gap_block_proj = nn.ModuleList(
-                # No bias: a null band gap (zero embedding) then adds exactly nothing
-                [nn.Linear(hidden_dim, hidden_dim, bias=False) for _ in range(num_layers)]
-            )
-            for proj in self.band_gap_block_proj:
-                nn.init.zeros_(proj.weight)
-        if self.band_gap_output:
-            self.band_gap_output_proj = nn.Linear(hidden_dim, hidden_dim, bias=False)
-            nn.init.zeros_(self.band_gap_output_proj.weight)
+        # Created after the custom init so it cannot overwrite their zero initialization. No bias:
+        # a null property (zero embedding) then adds exactly nothing.
+        for name in self.property_names:
+            if self.property_per_block:
+                block_proj = nn.ModuleList(
+                    [nn.Linear(hidden_dim, hidden_dim, bias=False) for _ in range(num_layers)]
+                )
+                for proj in block_proj:
+                    nn.init.zeros_(proj.weight)
+                setattr(self, f"{name}_block_proj", block_proj)
+            if self.property_output:
+                output_proj = nn.Linear(hidden_dim, hidden_dim, bias=False)
+                nn.init.zeros_(output_proj.weight)
+                setattr(self, f"{name}_output_proj", output_proj)
+
+    # Aliases of the property flags, for the band-gap-only configs and their tests
+    band_gap_input = property(
+        lambda self: self.property_input, lambda self, v: setattr(self, "property_input", v)
+    )
+    band_gap_per_block = property(
+        lambda self: self.property_per_block,
+        lambda self, v: setattr(self, "property_per_block", v),
+    )
+    band_gap_output = property(
+        lambda self: self.property_output, lambda self, v: setattr(self, "property_output", v)
+    )
+
+    def _property_conditioning(
+        self, feats: Dict[str, Any], drop_all: Optional[torch.Tensor]
+    ) -> Tuple[Dict[str, torch.Tensor], Optional[torch.Tensor], Optional[List[torch.Tensor]], Optional[torch.Tensor]]:
+        """Embed every property present in `feats` and sum their contributions.
+
+        Args:
+            feats: Conditioning features; property `name` is used if `feats` has it.
+            drop_all: Optional (B,) bool of samples whose properties are all nulled (joint CFG drop).
+
+        Returns:
+            (embeddings by name, input term (B, C), per-block terms [(B, C)] * num_layers, output
+            term (B, C)); a term is None when no property is present or its path is off.
+        """
+        embeds = {
+            name: getattr(self, f"{name}_embedder")(feats[name], self.training, drop_mask=drop_all)
+            for name in self.property_names
+            if name in feats
+        }
+        if not embeds:
+            return embeds, None, None, None
+        cond_sum = sum(embeds.values()) if self.property_input else None
+        layer_cond = None
+        if self.property_per_block:
+            layer_cond = [
+                sum(getattr(self, f"{name}_block_proj")[k](emb) for name, emb in embeds.items())
+                for k in range(self.num_layers)
+            ]
+        out_term = None
+        if self.property_output:
+            out_term = sum(getattr(self, f"{name}_output_proj")(emb) for name, emb in embeds.items())
+        return embeds, cond_sum, layer_cond, out_term
 
     @typecheck
     def _custom_weight_init(self, module: nn.Module):
@@ -470,15 +546,25 @@ class TransformerModule(nn.Module):
             .reshape(batch_size, modals_t.shape[1], -1)
             .mean(-2)
         )  # (B, C), average over modalities
-        embed_dataset = self.dataset_embedder(dataset_idx, self.training)  # (B, C)
+        # Joint CFG drop: null every property and the dataset token together, so the fully
+        # unconditional state that shared guidance compares against is well covered in training
+        drop_all = None
+        if self.training and self.joint_drop_prob > 0:
+            drop_all = torch.rand(batch_size, device=device) < self.joint_drop_prob
+            own_drop = torch.rand(batch_size, device=device) < self.dataset_embedder.dropout_prob
+            embed_dataset = self.dataset_embedder(
+                dataset_idx, self.training, force_drop_ids=(drop_all | own_drop).long()
+            )  # (B, C)
+        else:
+            embed_dataset = self.dataset_embedder(dataset_idx, self.training)  # (B, C)
         embed_spacegroup = self.spacegroup_embedder(spacegroup, self.training)  # (B, C)
         embed_cond_sum = embed_time + embed_dataset + embed_spacegroup
-        embed_band_gap = None
-        if self.band_gap_embedder is not None and "band_gap" in feats:
-            # Computed once, so the input and every block see the same CFG dropout draw
-            embed_band_gap = self.band_gap_embedder(feats["band_gap"], self.training)  # (B, C)
-            if self.band_gap_input:
-                embed_cond_sum = embed_cond_sum + embed_band_gap
+        # Computed once, so the input, every block and the output see the same CFG dropout draw
+        _, prop_cond_sum, prop_layer_cond, prop_out_term = self._property_conditioning(
+            feats, drop_all
+        )
+        if prop_cond_sum is not None:
+            embed_cond_sum = embed_cond_sum + prop_cond_sum
         embed_conditions = embed_cond_sum.unsqueeze(-2)  # (B, 1, C)
 
         assert all(
@@ -538,11 +624,10 @@ class TransformerModule(nn.Module):
 
         if self.implementation in ("transformer", "modern_transformer"):
             h_in = self.transformer_norm(h_in)
-            if self.band_gap_per_block and embed_band_gap is not None:
-                # Null (NaN / dropped) band gaps embed to zero, so they add nothing here either
+            if prop_layer_cond is not None:
+                # Null (NaN / empty / dropped) properties embed to zero, so they add nothing here
                 attention_kwargs["layer_cond"] = [
-                    proj(embed_band_gap).unsqueeze(-2) * real_mask.unsqueeze(-1)
-                    for proj in self.band_gap_block_proj
+                    term.unsqueeze(-2) * real_mask.unsqueeze(-1) for term in prop_layer_cond
                 ]
             h_out, h_aux = self.transformer(h_in, padding_mask=padding_mask, **attention_kwargs)
             attention_kwargs.pop("layer_cond", None)
@@ -551,10 +636,9 @@ class TransformerModule(nn.Module):
 
         h_out = h_out * real_mask.unsqueeze(-1)
 
-        if self.band_gap_output and embed_band_gap is not None:
-            # Residual: the decoders' query carries the condition directly (zero for null gaps)
-            embed_out = self.band_gap_output_proj(embed_band_gap).unsqueeze(-2)
-            h_out = h_out + embed_out * real_mask.unsqueeze(-1)
+        if prop_out_term is not None:
+            # Residual: the decoders' query carries the conditions directly (zero for nulls)
+            h_out = h_out + prop_out_term.unsqueeze(-2) * real_mask.unsqueeze(-1)
 
         if self.cross_attention:
             h_atom = self.atom_types_cross_attention(

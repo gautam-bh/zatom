@@ -8,7 +8,7 @@ Adapted from:
 
 from copy import deepcopy
 from functools import partial
-from typing import Callable, Dict, List, Literal, Tuple
+from typing import Callable, Dict, List, Literal, Mapping, Tuple
 
 import torch
 import torch.nn as nn
@@ -95,6 +95,7 @@ class TFT(nn.Module):
         force_loss_weight: float = 5.0,
         test_so3_equivariance: bool = False,
         band_gap_embedder: nn.Module | None = None,
+        property_embedders: Mapping[str, nn.Module] | None = None,
         lora_rank: int = 0,
         lora_alpha: float = 8.0,
         lora_target_modules: list | None = None,
@@ -152,6 +153,7 @@ class TFT(nn.Module):
             dataset_embedder=dataset_embedder,
             spacegroup_embedder=spacegroup_embedder,
             band_gap_embedder=band_gap_embedder,
+            property_embedders=property_embedders,
             **kwargs,
         )
 
@@ -382,8 +384,9 @@ class TFT(nn.Module):
             "token_index": x_1["token_index"],
             "token_is_periodic": x_1["token_is_periodic"],
         }
-        if "band_gap" in x_1.keys():
-            _feats["band_gap"] = x_1["band_gap"]
+        for name in self.model.property_names:
+            if name in x_1.keys():
+                _feats[name] = x_1[name]
 
         (
             atom_types,

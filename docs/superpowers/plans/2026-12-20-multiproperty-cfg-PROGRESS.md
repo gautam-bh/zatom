@@ -8,3 +8,4 @@ Pre-flight:
 - T4->T6: stats feed config — consistent.
 - T2 test references experiment=multiprop created in T6 — plan says build module directly until then — consistent.
 Task 0: complete (commits 8364699..022e7cd, tests: shifter --image=registry.nersc.gov/dasrepo/acmwhb/zatom:0.0.1 --env=PROJECT_ROOT=/global/u1/g/gautama/projects/zatom python -m pytest tests/predeploy/test_t1_fullft.py -q -p no:cacheprovider → =================== 8 passed, 1 warning in 95.08s (0:01:35) ====================)
+Task 1: complete (commits 16fe010..9b2e108, tests: shifter --image=registry.nersc.gov/dasrepo/acmwhb/zatom:0.0.1 --env=PROJECT_ROOT=/global/u1/g/gautama/projects/zatom python -m pytest tests/predeploy/test_t1_property_embedders.py tests/predeploy/test_t1_fullft.py -q -p no:cacheprovider → =================== 15 passed, 1 warning in 83.85s (0:01:23) ===================)

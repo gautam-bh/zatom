@@ -39,7 +39,18 @@ fi
 source scripts/perlmutter/regular/lora_bandgap_requeue.sh
 mkdir -p "$OUT" /pscratch/sd/g/gautama/zatom_rl/logs
 echo "start $(date) on $(hostname), restart ${SLURM_RESTART_COUNT:-0}, commit $(git rev-parse --short HEAD)"
-if [ -e "$OUT/DONE" ]; then echo "already done: $OUT/DONE"; exit 0; fi
+if [ -e "$OUT/grpo_final.ckpt" ]; then echo "already finished: $OUT/grpo_final.ckpt"; exit 0; fi
+MAX_FAILURES=${MAX_FAILURES:-3}
+
+export_and_copy() {
+    shifter --env=PYTHONPATH=$REPO python scripts/rl/export_checkpoint.py "$OUT/rl_state.pt" \
+        --base "$CKPT" --out "$OUT/grpo_final.ckpt" || { echo "ERROR: export failed"; return 1; }
+    CFS=/global/cfs/cdirs/m5008/$USER/zatom_checkpoints/grpo/$(basename "$OUT")
+    mkdir -p "$CFS" && cp -p "$OUT/grpo_final.ckpt" "$OUT/rl_state.pt" "$OUT/metrics.jsonl" "$CFS"/ \
+        && echo "copied to $CFS" || echo "WARNING: CFS copy failed; results only on pscratch ($OUT)"
+}
+# Training finished in an earlier piece but the export did not complete
+if [ -e "$OUT/DONE" ]; then export_and_copy; exit $?; fi
 
 # Reward workers, one set per GPU, on the host (ALIGNN/MEGNet are host venvs)
 WROOT=$OUT/workers
@@ -52,18 +63,30 @@ for p in "${pids[@]}"; do wait $p || { echo "ERROR: reward workers failed to sta
 
 export PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export MASTER_ADDR=$(hostname) MASTER_PORT=$((29000 + SLURM_JOB_ID % 1000))
-run_with_timeout_requeue bash -c "
+# Like run_with_timeout_requeue, but remembers whether the time-limit requeue fired
+REQUEUED=0
+trap 'echo "Time limit near: requeueing SLURM job $SLURM_JOB_ID"; REQUEUED=1; scontrol requeue "$SLURM_JOB_ID"' USR1
+bash -c "
     srun --kill-on-bad-exit=1 shifter --env=PYTHONPATH=$REPO python scripts/rl/train_grpo.py \
         --ckpt $CKPT --out-dir $OUT --worker-root $WROOT ${EXTRA[*]:-}
-"
-echo "training exit status $TRAIN_STATUS"
+" &
+TRAIN_PID=$!
+while true; do
+    wait $TRAIN_PID; TRAIN_STATUS=$?
+    [ -e /proc/$TRAIN_PID ] || break
+done
+trap - USR1
+echo "training exit status $TRAIN_STATUS (requeued by time limit: $REQUEUED)"
 
-if [ -e "$OUT/DONE" ]; then
-    stop_workers
-    shifter --env=PYTHONPATH=$REPO python scripts/rl/export_checkpoint.py "$OUT/rl_state.pt" \
-        --base "$CKPT" --out "$OUT/grpo_final.ckpt" || { echo "ERROR: export failed"; exit 1; }
-    CFS=/global/cfs/cdirs/m5008/$USER/zatom_checkpoints/grpo/$(basename "$OUT")
-    mkdir -p "$CFS" && cp -p "$OUT/grpo_final.ckpt" "$OUT/rl_state.pt" "$OUT/metrics.jsonl" "$CFS"/ \
-        && echo "copied to $CFS" || echo "WARNING: CFS copy failed; results only on pscratch ($OUT)"
+stop_workers
+if [ -e "$OUT/DONE" ]; then export_and_copy; exit $?; fi
+if [ "$TRAIN_STATUS" != 0 ] && [ "$REQUEUED" = 0 ]; then
+    # Transient failures (a worker or NCCL error) resume from rl_state.pt; cap the retries
+    n=$(( $(cat "$OUT/failures" 2>/dev/null || echo 0) + 1 )); echo $n > "$OUT/failures"
+    if [ $n -le $MAX_FAILURES ]; then
+        echo "training failed (failure $n of $MAX_FAILURES allowed): requeueing"
+        scontrol requeue "$SLURM_JOB_ID"; exit 0
+    fi
+    echo "ERROR: training failed $n times; giving up (see $OUT)"
 fi
 exit $TRAIN_STATUS

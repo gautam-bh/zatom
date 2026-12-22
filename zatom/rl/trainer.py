@@ -71,6 +71,18 @@ class GRPOConfig:
     labels_csv: str = "data/mp_20/raw/all.csv"
 
 
+def should_continue(iteration: int, train_seconds: float, cfg: "GRPOConfig", world: int = 1) -> bool:
+    """Same answer on every rank: ranks measure time separately (rank 0 also pays for the
+    checkpoint write), so take the furthest-along rank's progress. A rank that stopped alone
+    would leave the others blocked in the gradient all-reduce."""
+    prog = torch.tensor([float(iteration), float(train_seconds)], dtype=torch.float64)
+    if world > 1:
+        if dist.get_backend() == "nccl":
+            prog = prog.cuda()
+        dist.all_reduce(prog, op=dist.ReduceOp.MAX)
+    return bool(prog[0] < cfg.max_iters and prog[1] < cfg.max_train_hours * 3600)
+
+
 def to_structures(out, batch, mask_token_index: int):
     """Decoded structures (None where the lattice is garbage), as generate_conditional.py."""
     from pymatgen.core import Lattice, Structure
@@ -150,6 +162,7 @@ class GRPOTrainer:
     def __init__(self, model, scorer, cfg: GRPOConfig, rank: int = 0, world: int = 1):
         self.model, self.scorer, self.cfg = model, scorer, cfg
         self.rank, self.world = rank, world
+        assert cfg.P >= world, f"P={cfg.P} condition sets cannot cover {world} ranks"
         self.device = next(model.parameters()).device
         self.out = Path(cfg.out_dir)
         self.out.mkdir(parents=True, exist_ok=True)
@@ -177,6 +190,8 @@ class GRPOTrainer:
                "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None}
         torch.save(rng, self.out / f".rng_rank{self.rank}.tmp")
         os.replace(self.out / f".rng_rank{self.rank}.tmp", self.out / f"rl_rng_rank{self.rank}.pt")
+        if self.world > 1:  # every rank's RNG is on disk before the state names this iteration
+            dist.barrier()
         if self.rank == 0:
             state = {"model": self.model.state_dict(), "optimizer": self.optimizer.state_dict(),
                      "iteration": self.iteration, "train_seconds": self.train_seconds,
@@ -282,7 +297,8 @@ class GRPOTrainer:
 
     def _update(self, rollouts: List[Tuple]):
         stats = defaultdict(list)
-        n_ro = max(1, len(rollouts))
+        # Weight each rollout batch by its structure count (per-structure average over the rank)
+        n_total = max(1, sum(len(A) for _, A in rollouts))
         for _ in range(self.cfg.epochs):
             self.optimizer.zero_grad(set_to_none=False)
             for ro, A in rollouts:
@@ -293,7 +309,7 @@ class GRPOTrainer:
                         _, d_ref = step_logprob(self.ref, ro, k)
                     kl = kl_step(d_new, d_ref, ro.token_mask)
                     loss, st = grpo_step_loss(logp, ro.logp_old[k], A, kl, clip=self.cfg.clip, beta=self.cfg.beta)
-                    (loss / (len(steps) * n_ro)).backward()
+                    (loss * (len(A) / n_total) / len(steps)).backward()
                     for key, val in st.items():
                         stats[key].append(val)
             self._allreduce_grads()
@@ -374,7 +390,7 @@ class GRPOTrainer:
         return {f"probe_{k}": v for k, v in metrics.items()}
 
     def run(self):
-        while self.iteration < self.cfg.max_iters and self.train_seconds < self.cfg.max_train_hours * 3600:
+        while should_continue(self.iteration, self.train_seconds, self.cfg, self.world):
             row = self.iterate()
             if self.rank == 0:
                 print(json.dumps({k: (round(v, 4) if isinstance(v, float) else v) for k, v in row.items()}),

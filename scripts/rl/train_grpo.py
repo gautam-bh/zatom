@@ -84,11 +84,14 @@ def main():
         print(f"GRPO: iteration {trainer.iteration}, {trainer.train_seconds / 3600:.2f} h trained, "
               f"world {world}", flush=True)
     trainer.run()
-    done = trainer.iteration >= cfg.max_iters or trainer.train_seconds >= cfg.max_train_hours * 3600
+    from zatom.rl.trainer import should_continue
+
+    done = not should_continue(trainer.iteration, trainer.train_seconds, cfg, world)
     if world > 1:
         dist.barrier()
-    if done:
+    if done and rank == 0:
         (Path(a.out_dir) / "DONE").touch()
+    if done:
         scorer.close()
     if world > 1:
         dist.destroy_process_group()

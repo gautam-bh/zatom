@@ -122,3 +122,34 @@ def test_resume_continues_from_saved_state(model, tmp_path):
     tr2.run()
     rows = [json.loads(l) for l in open(tmp_path / "run" / "metrics.jsonl")]
     assert [r["iteration"] for r in rows] == [1, 2, 3]
+
+
+def _stop_worker(rank, port, out):
+    import torch.distributed as dist
+
+    from zatom.rl.trainer import should_continue
+
+    dist.init_process_group("gloo", init_method=f"tcp://127.0.0.1:{port}", rank=rank, world_size=2)
+    cfg = GRPOConfig(max_iters=100, max_train_hours=1.0)
+    # rank 1 is past the time budget, rank 0 is not: both must stop
+    secs = 3500.0 if rank == 0 else 3700.0
+    out[rank] = should_continue(10, secs, cfg, world=2)
+    dist.destroy_process_group()
+
+
+def test_ranks_agree_on_stopping():
+    import random as _r
+
+    import torch.multiprocessing as mp
+
+    out = mp.Manager().dict()
+    mp.spawn(_stop_worker, args=(29600 + _r.randint(0, 300), out), nprocs=2, join=True)
+    assert dict(out) == {0: False, 1: False}
+
+
+def test_should_continue_single_rank():
+    from zatom.rl.trainer import should_continue
+
+    cfg = GRPOConfig(max_iters=3, max_train_hours=1.0)
+    assert should_continue(2, 100.0, cfg) and not should_continue(3, 100.0, cfg)
+    assert not should_continue(0, 3601.0, cfg)

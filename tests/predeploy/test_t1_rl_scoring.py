@@ -178,3 +178,28 @@ def test_hung_item_is_detected_by_the_client(tmp_path):
         sc.request("structure", [{"id": i} for i in range(4)])
     assert time.time() - t0 < 15
     (d / "stop").touch()
+
+
+def test_exploded_relaxation_is_invalid_not_a_hang(structure_backend, tmp_path, monkeypatch):
+    """CHGNet with relax_cell can blow a cell up; the relaxed cell must pass sane_lattice
+    before StructureMatcher/hull see it (they can hang or explode on degenerate cells)."""
+    from types import SimpleNamespace
+
+    exploded = Structure(Lattice.cubic(500.0), ["Na", "Cl"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    fake = lambda s, **kw: {"final_structure": exploded, "trajectory": SimpleNamespace(energies=[-1.0, -2.0])}
+    monkeypatch.setattr(structure_backend.optimizer, "relax", fake)
+    cif = tmp_path / "nacl.cif"
+    nacl().to(filename=str(cif))
+    [r] = structure_backend.handle([{"id": "x", "cif": str(cif), "out_dir": str(tmp_path)}])
+    assert r["valid"] is False and r["ehull"] is None and "relax" in (r["error"] or "")
+
+
+def test_nonfinite_relaxed_energy_is_invalid(structure_backend, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    fake = lambda s, **kw: {"final_structure": s.copy(), "trajectory": SimpleNamespace(energies=[-1.0, float("nan")])}
+    monkeypatch.setattr(structure_backend.optimizer, "relax", fake)
+    cif = tmp_path / "nacl.cif"
+    nacl().to(filename=str(cif))
+    [r] = structure_backend.handle([{"id": "y", "cif": str(cif), "out_dir": str(tmp_path)}])
+    assert r["valid"] is False and r["ehull"] is None

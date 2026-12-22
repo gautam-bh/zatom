@@ -118,6 +118,12 @@ class StructureBackend:
         relaxed, traj = res["final_structure"], res["trajectory"]
         r["e_relax"] = float(traj.energies[-1])
         r["n_steps"] = len(traj.energies) - 1
+        # The relaxed cell gets the same guard as the input: relax_cell can blow a cell up or
+        # collapse it, and StructureMatcher/hull code can hang on the result
+        if not (self.np.isfinite(r["e_relax"]) and sane_lattice(relaxed)):
+            r["e_relax"] = None if not self.np.isfinite(r["e_relax"]) else r["e_relax"]
+            r["error"] = "relaxation diverged (non-finite energy or degenerate relaxed cell)"
+            return r
         rms = self.matcher.get_rms_dist(s, relaxed)
         r["rms_dist"] = float(rms[0]) if rms is not None else None
         out = Path(item["out_dir"]) / f"{item['id']}_relaxed.cif"

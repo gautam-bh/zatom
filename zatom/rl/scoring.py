@@ -38,16 +38,27 @@ def element_scores(elements: set, chemical_system: Sequence[str] | None, require
     return exact, jac, req
 
 
+def sane_lattice(s) -> bool:
+    """Lattice pymatgen can reduce without hanging: lengths 0.5-100 A, angles 10-170 deg,
+    at least 1 A^3 per atom. StructureMatcher/Niggli reduction can loop forever otherwise."""
+    try:
+        lat = s.lattice
+        ok = all(0.5 <= x <= 100 for x in lat.abc) and all(10 <= x <= 170 for x in lat.angles)
+        return bool(ok and np.isfinite(lat.volume) and lat.volume / len(s) >= 1.0)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def mark_duplicates(structures: List) -> np.ndarray:
     """True for every structure that matches an earlier one (StructureMatcher, by formula).
-    None entries (undecodable) are never duplicates."""
+    None entries (undecodable) and insane lattices are never duplicates (and never compared)."""
     from pymatgen.analysis.structure_matcher import StructureMatcher
 
     matcher = StructureMatcher(stol=0.5, angle_tol=10, ltol=0.3)
     flags = np.zeros(len(structures), dtype=bool)
     seen: Dict[str, list] = defaultdict(list)
     for i, s in enumerate(structures):
-        if s is None:
+        if s is None or not sane_lattice(s):
             continue
         f = s.composition.reduced_formula
         if any(matcher.fit(s, prev) for prev in seen[f]):

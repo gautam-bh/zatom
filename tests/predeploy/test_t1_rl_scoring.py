@@ -126,3 +126,9 @@ def test_structure_backend_rejects_garbage_without_crashing(structure_backend, t
     ])
     assert [r["valid"] for r in rs] == [False, False]
     assert rs[1]["error"]
+
+
+def test_mark_duplicates_survives_degenerate_lattices():
+    flat = Structure(Lattice([[1e-9, 0, 0], [0, 1e-9, 0], [0, 0, 1e-9]]), ["Na", "Na"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    flags = mark_duplicates([flat, flat.copy(), nacl()])
+    assert flags.tolist()[2] is False and len(flags) == 3

@@ -103,8 +103,11 @@ class StructureBackend:
         exact, jac, req = element_scores(els, item.get("chemical_system"), item.get("required_elements"))
         r.update(chemsys_exact=bool(exact), chemsys_jaccard=None if jac != jac else jac,
                  required_frac=None if req != req else req)
+        from zatom.rl.scoring import sane_lattice
+
         r["comp_valid"] = bool(smact_validity(s.composition))
-        r["struct_valid"] = bool(structural_validity(s))
+        # sane_lattice first: matching/relaxing a degenerate cell can hang pymatgen
+        r["struct_valid"] = bool(sane_lattice(s) and structural_validity(s))
         if not (r["comp_valid"] and r["struct_valid"]):
             return r
         formula = s.composition.reduced_formula

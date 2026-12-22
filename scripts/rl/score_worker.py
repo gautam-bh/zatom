@@ -131,9 +131,10 @@ class StructureBackend:
         r["valid"] = bool(self.np.isfinite(r["ehull"]))
         return r
 
-    def handle(self, items):
+    def handle(self, items, progress=lambda: None):
         out = []
         for it in items:
+            progress()
             try:
                 out.append(self._one(it))
             except Exception as e:  # noqa: BLE001 - report, keep serving
@@ -149,11 +150,12 @@ class AlignnBackend:
 
         self.bg, self.eform = make_alignn_predictor(), make_alignn_formation_energy()
 
-    def handle(self, items):
+    def handle(self, items, progress=lambda: None):
         from pymatgen.core import Structure
 
         out = []
         for it in items:
+            progress()
             r = {"id": it["id"], "bg": None, "eform": None, "error": None}
             try:
                 s = Structure.from_file(it["cif"])
@@ -174,11 +176,12 @@ class MegnetBackend:
 
         self.bg = make_matgl_predictor()
 
-    def handle(self, items):
+    def handle(self, items, progress=lambda: None):
         from pymatgen.core import Structure
 
         out = []
         for it in items:
+            progress()
             r = {"id": it["id"], "bg": None, "error": None}
             try:
                 r["bg"] = self.bg(Structure.from_file(it["cif"]))
@@ -191,23 +194,49 @@ class MegnetBackend:
 BACKENDS = {"structure": StructureBackend, "alignn": AlignnBackend, "megnet": MegnetBackend}
 
 
-def serve(backend, d: Path, poll=0.2):
+def serve(backend, d: Path, poll=0.2, beat=10.0, stall=240.0):
+    """Answer requests in <d> until <d>/stop exists.
+
+    Heartbeat: a thread touches <d>/alive every `beat` s while the worker is idle or has
+    finished an item within the last `stall` s (backends call `progress()` per item). A dead
+    process or one item stuck for longer than `stall` lets the heartbeat go stale, which the
+    client (zatom.rl.scoring.Scorer) reports; a long batch that keeps making progress does not.
+    """
+    import threading
+
     d.mkdir(parents=True, exist_ok=True)
+    last = [time.time()]
+    stopped = threading.Event()
+
+    def progress():
+        last[0] = time.time()
+
+    def heartbeat():
+        while not stopped.is_set():
+            if time.time() - last[0] < stall:
+                (d / "alive").touch()
+            stopped.wait(beat)
+
     (d / "alive").touch()
-    while not (d / "stop").exists():
-        (d / "alive").touch()
-        for req in sorted(d.glob("req_*.json")):
-            try:
-                items = json.loads(req.read_text())
-                out = backend.handle(items)
-            except Exception:  # noqa: BLE001 - a malformed request must not kill the worker
-                traceback.print_exc()
-                out = []
-            tmp = d / (".resp_" + req.name[4:] + ".tmp")
-            tmp.write_text(json.dumps(out, default=str))
-            os.replace(tmp, d / ("resp_" + req.name[4:]))
-            req.unlink()
-        time.sleep(poll)
+    threading.Thread(target=heartbeat, daemon=True).start()
+    try:
+        while not (d / "stop").exists():
+            progress()  # idle counts as progress
+            for req in sorted(d.glob("req_*.json")):
+                try:
+                    items = json.loads(req.read_text())
+                    out = backend.handle(items, progress=progress)
+                except Exception:  # noqa: BLE001 - a malformed request must not kill the worker
+                    traceback.print_exc()
+                    out = []
+                tmp = d / (".resp_" + req.name[4:] + ".tmp")
+                tmp.write_text(json.dumps(out, default=str))
+                os.replace(tmp, d / ("resp_" + req.name[4:]))
+                req.unlink()
+                progress()
+            time.sleep(poll)
+    finally:
+        stopped.set()
 
 
 def main():

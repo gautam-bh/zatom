@@ -132,3 +132,49 @@ def test_mark_duplicates_survives_degenerate_lattices():
     flat = Structure(Lattice([[1e-9, 0, 0], [0, 1e-9, 0], [0, 0, 1e-9]]), ["Na", "Na"], [[0, 0, 0], [0.5, 0.5, 0.5]])
     flags = mark_duplicates([flat, flat.copy(), nacl()])
     assert flags.tolist()[2] is False and len(flags) == 3
+
+
+class _SlowBackend:
+    """Each item takes `per_item` s and reports progress; optionally hangs on item `hang_at`."""
+
+    def __init__(self, per_item, hang_at=None):
+        self.per_item, self.hang_at = per_item, hang_at
+
+    def handle(self, items, progress=lambda: None):
+        out = []
+        for k, it in enumerate(items):
+            if k == self.hang_at:
+                time.sleep(3600)
+            time.sleep(self.per_item)
+            progress()
+            out.append({"id": it["id"], "echo": it["id"] * 2})
+        return out
+
+
+def _serve_in_thread(backend, d, **kw):
+    sys.path.insert(0, str(WORKER.parent))
+    from score_worker import serve
+
+    th = threading.Thread(target=serve, args=(backend, d), kwargs=kw, daemon=True)
+    th.start()
+    return th
+
+
+def test_long_batch_with_progress_is_not_mistaken_for_a_dead_worker(tmp_path):
+    d = tmp_path / "structure"
+    _serve_in_thread(_SlowBackend(per_item=0.5), d, beat=0.2, stall=2.0)
+    sc = Scorer(tmp_path, backends=("structure",), timeout=60, heartbeat_timeout=1.5)
+    out = sc.request("structure", [{"id": i} for i in range(8)])  # 4 s total > heartbeat_timeout
+    assert [r["echo"] for r in out] == [2 * i for i in range(8)]
+    sc.close()
+
+
+def test_hung_item_is_detected_by_the_client(tmp_path):
+    d = tmp_path / "structure"
+    _serve_in_thread(_SlowBackend(per_item=0.1, hang_at=1), d, beat=0.2, stall=1.0)
+    sc = Scorer(tmp_path, backends=("structure",), timeout=60, heartbeat_timeout=1.5)
+    t0 = time.time()
+    with pytest.raises(WorkerTimeout):
+        sc.request("structure", [{"id": i} for i in range(4)])
+    assert time.time() - t0 < 15
+    (d / "stop").touch()

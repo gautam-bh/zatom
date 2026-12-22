@@ -19,6 +19,7 @@ copies, as `forward_with_cfg` uses copy 0's state for every copy anyway.
 from __future__ import annotations
 
 import math
+import dataclasses
 from dataclasses import dataclass
 from typing import Dict, List
 
@@ -206,6 +207,22 @@ def step_logprob(tft, ro: Rollout, k: int):
     pred = _guided_pred(tft, ro.x_ts[k], ro.x_1, ro.ts[k], _meta(ro))
     d = _dists(tft, pred, ro.x_ts[k], ro.ts[k], ro.dts[k], ro.a, ro.cutoff)
     return _logp(d, ro.x_next[k], ro.token_mask), d
+
+
+def subset_rollout(ro: Rollout, idx: torch.Tensor) -> Rollout:
+    """The rollout restricted to structures `idx` (for micro-batched updates). Conditioning
+    features are tiled copy-major over the K guidance copies, so structure i of copy c sits at
+    row c * B + i."""
+    B = ro.token_mask.shape[0]
+    idx = idx.to(ro.token_mask.device)
+    tiled = torch.cat([idx + c * B for c in range(ro.num_copies)])
+    return dataclasses.replace(
+        ro,
+        x_ts=[x[idx] for x in ro.x_ts], x_next=[x[idx] for x in ro.x_next],
+        ts=[t[idx] for t in ro.ts], dts=[d[idx] for d in ro.dts],
+        logp_old=ro.logp_old[:, idx], x_1=ro.x_1[tiled], token_mask=ro.token_mask[idx],
+        lengths=ro.lengths[idx], final=ro.final[idx],
+    )
 
 
 def kl_step(d_new: Dict, d_ref: Dict, token_mask: torch.Tensor) -> torch.Tensor:

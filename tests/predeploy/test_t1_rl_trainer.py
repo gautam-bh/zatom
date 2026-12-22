@@ -153,3 +153,26 @@ def test_should_continue_single_rank():
     cfg = GRPOConfig(max_iters=3, max_train_hours=1.0)
     assert should_continue(2, 100.0, cfg) and not should_continue(3, 100.0, cfg)
     assert not should_continue(0, 3601.0, cfg)
+
+
+def test_micro_batched_update_gives_the_same_gradient(model, tmp_path):
+    import random as _random
+
+    from zatom.rl.policy import rollout
+
+    m = copy.deepcopy(model)
+    dense, _, _ = m.build_sampling_batch(torch.tensor([0, 0, 1, 1, 1]), None, 5,
+                                         dataset_index=m.dataset_to_index["matbench"],
+                                         dataset_idx=m.dataset_to_idx["matbench"])
+    torch.manual_seed(4)
+    ro = rollout(m.model, dense, {"band_gap": torch.full((5,), 1.5)}, 2.0, steps=4)
+    A = torch.tensor([1.0, -0.5, 0.3, -1.0, 0.2])
+    grads = []
+    for mb in (64, 2):
+        tr = GRPOTrainer(m, StubScorer(), _cfg(tmp_path / f"mb{mb}", n_train_steps=3, steps=4, beta=0.04,
+                                               micro_batch=mb))
+        tr.optimizer.step = lambda: None  # keep weights; inspect the accumulated gradient
+        _random.seed(0)
+        tr._update([(ro, A)])
+        grads.append(torch.cat([p.grad.flatten() for p in m.model.parameters() if p.grad is not None]).clone())
+    torch.testing.assert_close(grads[1], grads[0], rtol=1e-3, atol=1e-6)

@@ -104,3 +104,19 @@ def test_rollout_final_state_decodes(model):
     assert batch["num_atoms"].tolist() == [2, 4, 3]
     assert out["atom_types"].shape == (9,)
     assert out["frac_coords"].shape == (9, 3) and out["lengths_scaled"].shape == (3, 3)
+
+
+@pytest.mark.parametrize("case", ["shared", "per_property"])
+def test_subset_rollout_rescores_like_the_full_batch(model, case):
+    """Micro-batching the update: a structure subset (with its guidance copies) re-scores to
+    the same log-probs as those rows of the full batch."""
+    from zatom.rl.policy import subset_rollout
+
+    ro, _ = _rollout(model, case)
+    idx = torch.tensor([2, 0])
+    sub = subset_rollout(ro, idx)
+    assert sub.logp_old.shape == (ro.logp_old.shape[0], 2) and sub.token_mask.shape[0] == 2
+    for k in range(len(ro.ts)):
+        full, _ = step_logprob(model.model, ro, k)
+        part, _ = step_logprob(model.model, sub, k)
+        torch.testing.assert_close(part, full[idx], rtol=1e-4, atol=1e-3)

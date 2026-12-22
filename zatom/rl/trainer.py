@@ -38,7 +38,7 @@ from zatom.rl.conditions import (
     to_condition_tensors,
 )
 from zatom.rl.grpo import group_advantages, grpo_step_loss
-from zatom.rl.policy import kl_step, rollout, step_logprob
+from zatom.rl.policy import kl_step, rollout, step_logprob, subset_rollout
 from zatom.rl.reward import combine, condition_score, stability_score
 from zatom.rl.scoring import mark_duplicates
 
@@ -56,6 +56,7 @@ class GRPOConfig:
     beta: float = 0.04
     epochs: int = 1
     n_train_steps: int = 10
+    micro_batch: int = 16  # structures per gradient forward/backward (memory bound)
     grad_clip: float = 1.0
     max_iters: int = 1000
     max_train_hours: float = 10.5
@@ -303,15 +304,19 @@ class GRPOTrainer:
             self.optimizer.zero_grad(set_to_none=False)
             for ro, A in rollouts:
                 steps = random.sample(range(len(ro.ts)), min(self.cfg.n_train_steps, len(ro.ts)))
-                for k in steps:
-                    logp, d_new = step_logprob(self.policy, ro, k)
-                    with torch.no_grad():
-                        _, d_ref = step_logprob(self.ref, ro, k)
-                    kl = kl_step(d_new, d_ref, ro.token_mask)
-                    loss, st = grpo_step_loss(logp, ro.logp_old[k], A, kl, clip=self.cfg.clip, beta=self.cfg.beta)
-                    (loss * (len(A) / n_total) / len(steps)).backward()
-                    for key, val in st.items():
-                        stats[key].append(val)
+                for idx in torch.arange(len(A)).split(self.cfg.micro_batch):
+                    sub = ro if len(idx) == len(A) else subset_rollout(ro, idx)
+                    A_sub = A[idx.to(A.device)]
+                    for k in steps:
+                        logp, d_new = step_logprob(self.policy, sub, k)
+                        with torch.no_grad():
+                            _, d_ref = step_logprob(self.ref, sub, k)
+                        kl = kl_step(d_new, d_ref, sub.token_mask)
+                        loss, st = grpo_step_loss(logp, sub.logp_old[k], A_sub, kl, clip=self.cfg.clip,
+                                                  beta=self.cfg.beta)
+                        (loss * (len(idx) / n_total) / len(steps)).backward()
+                        for key, val in st.items():
+                            stats[key].append(val)
             self._allreduce_grads()
             torch.nn.utils.clip_grad_norm_(self.policy.parameters(), self.cfg.grad_clip)
             self.optimizer.step()
@@ -360,6 +365,8 @@ class GRPOTrainer:
         self.train_seconds += dt
         row = {"iteration": self.iteration, **metrics, "t_rollout": t_roll, "t_score": t_score,
                "t_update": t_upd, "t_iter": dt, "train_hours": self.train_seconds / 3600}
+        if torch.cuda.is_available():
+            row["gpu_peak_gb"] = torch.cuda.max_memory_allocated() / 2**30
         if cfg.probe_every and self.iteration % cfg.probe_every == 0:
             row.update(self.probe())
         if self.rank == 0:

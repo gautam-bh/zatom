@@ -43,6 +43,7 @@ def parse_args():
     p.add_argument("--worker-root", required=True)
     p.add_argument("--num-nodes-file", default="data/mp_20/num_nodes.pt")
     p.add_argument("--score-timeout", type=float, default=3600)
+    p.add_argument("--device", default=None, help="default: cuda:<local rank> if available, else cpu")
     for f in dataclasses.fields(GRPOConfig):
         if f.name == "num_nodes":
             continue
@@ -64,7 +65,7 @@ def main():
     os.environ.update(WORLD_SIZE=str(world), RANK=str(rank), LOCAL_RANK=str(local))
     os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
     os.environ.setdefault("MASTER_PORT", "29511")
-    device = f"cuda:{local}" if torch.cuda.is_available() else "cpu"
+    device = a.device or (f"cuda:{local}" if torch.cuda.is_available() else "cpu")
     if world > 1:
         torch.cuda.set_device(local)
         dist.init_process_group("nccl")

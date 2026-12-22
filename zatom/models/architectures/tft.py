@@ -797,6 +797,67 @@ class TFT(nn.Module):
             A tuple containing the final sampled TensorDict and a list of intermediate trajectories (if requested).
         """
         trajectories = []
+        batch, x_t, x_1, num_copies, cfg_weights, step_scale = self._prepare_sampling(
+            batch, cfg_scale, use_cfg, conditions, excluded_elements
+        )
+
+        T = TensorDict(
+            {
+                modal: get_sample_schedule(
+                    schedule=getattr(self, f"{modal}_interpolant").sample_schedule,
+                    num_steps=steps,
+                )
+                .unsqueeze(0)
+                .repeat(batch.batch_size[0], 1)
+                for modal in self.modals
+            },
+            batch_size=batch.batch_size,
+            device=batch.device,
+        )
+
+        for i in range(1, steps + 1):
+            t = TensorDict(
+                {modal: T[modal][:, i - 1] for modal in self.modals},
+                batch_size=batch.batch_size,
+                device=batch.device,
+            )
+            dt = TensorDict(
+                {modal: T[modal][:, i] - T[modal][:, i - 1] for modal in self.modals},
+                batch_size=batch.batch_size,
+                device=batch.device,
+            )
+
+            x_t = self._step(
+                x_t,
+                x_1,
+                t,
+                dt,
+                cfg_scale=step_scale,
+                use_cfg=use_cfg,
+                sdpa_backends=sdpa_backends,
+                cfg_weights=cfg_weights,
+                excluded_elements=excluded_elements,
+            )
+            if return_trajectories:
+                trajectories.append(deepcopy(x_t.chunk(num_copies, dim=0)[0].detach().cpu()))
+
+        x_t = x_t.chunk(num_copies, dim=0)[0] if use_cfg else x_t
+        return x_t, trajectories
+
+    def _prepare_sampling(
+        self,
+        batch: TensorDict,
+        cfg_scale: float | Dict[str, float],
+        use_cfg: bool,
+        conditions: Dict[str, torch.Tensor] | None,
+        excluded_elements: List[int] | None,
+    ) -> Tuple[TensorDict, TensorDict, TensorDict, int, List[float] | None, float]:
+        """Guidance copies, initial noise and conditioning features for `sample` (and GRPO rollouts).
+
+        Returns:
+            (batch tiled over the guidance copies, initial noise x_t, conditioning features x_1,
+            number of copies, guidance weights or None, per-step scalar cfg scale).
+        """
         # Conditioning properties set for this batch, and the guidance copies to run
         props = {n: batch[n] for n in self.model.property_names if n in batch.keys()}
         props.update(conditions or {})
@@ -856,48 +917,7 @@ class TFT(nn.Module):
         cfg_weights = plan.weights if use_cfg else None
         step_scale = cfg_scale if not isinstance(cfg_scale, dict) else 1.0
 
-        T = TensorDict(
-            {
-                modal: get_sample_schedule(
-                    schedule=getattr(self, f"{modal}_interpolant").sample_schedule,
-                    num_steps=steps,
-                )
-                .unsqueeze(0)
-                .repeat(batch.batch_size[0], 1)
-                for modal in self.modals
-            },
-            batch_size=batch.batch_size,
-            device=batch.device,
-        )
-
-        for i in range(1, steps + 1):
-            t = TensorDict(
-                {modal: T[modal][:, i - 1] for modal in self.modals},
-                batch_size=batch.batch_size,
-                device=batch.device,
-            )
-            dt = TensorDict(
-                {modal: T[modal][:, i] - T[modal][:, i - 1] for modal in self.modals},
-                batch_size=batch.batch_size,
-                device=batch.device,
-            )
-
-            x_t = self._step(
-                x_t,
-                x_1,
-                t,
-                dt,
-                cfg_scale=step_scale,
-                use_cfg=use_cfg,
-                sdpa_backends=sdpa_backends,
-                cfg_weights=cfg_weights,
-                excluded_elements=excluded_elements,
-            )
-            if return_trajectories:
-                trajectories.append(deepcopy(x_t.chunk(num_copies, dim=0)[0].detach().cpu()))
-
-        x_t = x_t.chunk(num_copies, dim=0)[0] if use_cfg else x_t
-        return x_t, trajectories
+        return batch, x_t, x_1, num_copies, cfg_weights, step_scale
 
     @staticmethod
     def _redraw_excluded(atom_types: torch.Tensor, excluded: List[int]) -> torch.Tensor:

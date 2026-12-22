@@ -25,13 +25,10 @@ source $REPO/scripts/perlmutter/regular/lora_bandgap_requeue.sh
 echo "start $(date) on $(hostname), restart count ${SLURM_RESTART_COUNT:-0}, commit $(git rev-parse --short HEAD)"
 BEST=/pscratch/sd/g/gautama/zatom_eval/ckpts/multiprop_best.ckpt
 if [ ! -e $BEST ]; then
-  SRC=$(shifter --image=registry.nersc.gov/dasrepo/acmwhb/zatom:0.0.1 python -c "
-import torch, sys
-ck = torch.load('$CKPT_DIR/last.ckpt', map_location='cpu', weights_only=False, mmap=True)
-for key, state in ck.get('callbacks', {}).items():
-    if 'ModelCheckpoint' in key and state.get('monitor') == 'val_matbench/loss' and state.get('best_model_path'):
-        print(state['best_model_path'], state.get('best_model_score'), file=sys.stderr); print(state['best_model_path']); break
-" < /dev/null)
+  rm -f $BEST.path
+  shifter --image=registry.nersc.gov/dasrepo/acmwhb/zatom:0.0.1 python $REPO/scripts/eval_bandgap/best_checkpoint.py \
+    "$CKPT_DIR/last.ckpt" --monitor val_matbench/loss --out $BEST.path < /dev/null
+  SRC=$(cat $BEST.path 2>/dev/null)
   [ -n "$SRC" ] && [ -e "$SRC" ] || { echo "ERROR: no best checkpoint found via $CKPT_DIR/last.ckpt"; exit 1; }
   echo "best checkpoint: $SRC"
   cp -p "$SRC" $BEST.tmp && mv $BEST.tmp $BEST && echo "$SRC" > $BEST.source

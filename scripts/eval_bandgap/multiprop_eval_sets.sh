@@ -12,6 +12,7 @@
 #   mp_combo_pp       band gap 1/3 eV + e_above_hull 0 + requires O    per-property 5/2/2  500
 #   mp_combo_shared   same conditions                                  shared 3            500
 #   mp_combo_pp_hi    same conditions                                  per-property 7/4/4  500
+#   mp_uncond         none (unconditional)                             0                  1000
 #
 # Guidance sweep: mp_{bg,ehull,chemsys,eform}_cfg<S> runs that set at shared guidance S
 # (band gap 200 per target; the others 500, except the original mp_ehull_cfg2 at 1000).
@@ -36,6 +37,7 @@ run_set() {  # run_set <gpu> <set>
     mp_combo_pp_hi)  guid=1; npt=250;  targets="1.0 3.0"
                      args="$COMBO --guidance band_gap=7 --guidance e_above_hull=4 --guidance required_elements=4" ;;
     mp_combo_shared) guid=3; npt=250;  targets="1.0 3.0"; args="$COMBO" ;;
+    mp_uncond)       guid=0; npt=1000; targets=nan; args="" ;;
     mp_bg_cfg[0-9]*)      guid=${set#mp_bg_cfg};      npt=200; targets="0.5 1.0 2.0 3.0 4.0"; args="" ;;
     mp_ehull_cfg[0-9]*)   guid=${set#mp_ehull_cfg};   npt=500; targets=nan; args="--cond e_above_hull=0" ;;
     mp_chemsys_cfg[0-9]*) guid=${set#mp_chemsys_cfg}; npt=500; targets=nan; args="--cond chemical_system=Li-Mn-O" ;;

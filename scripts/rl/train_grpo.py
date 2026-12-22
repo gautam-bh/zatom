@@ -56,9 +56,14 @@ def parse_args():
 
 def main():
     a = parse_args()
-    world = int(os.environ.get("WORLD_SIZE", 1))
-    rank = int(os.environ.get("RANK", 0))
-    local = int(os.environ.get("LOCAL_RANK", 0))
+    # torchrun sets RANK/WORLD_SIZE/LOCAL_RANK; under `srun` take them from Slurm
+    env = os.environ
+    world = int(env.get("WORLD_SIZE", env.get("SLURM_NTASKS", 1)))
+    rank = int(env.get("RANK", env.get("SLURM_PROCID", 0)))
+    local = int(env.get("LOCAL_RANK", env.get("SLURM_LOCALID", 0)))
+    os.environ.update(WORLD_SIZE=str(world), RANK=str(rank), LOCAL_RANK=str(local))
+    os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
+    os.environ.setdefault("MASTER_PORT", "29511")
     device = f"cuda:{local}" if torch.cuda.is_available() else "cpu"
     if world > 1:
         torch.cuda.set_device(local)

@@ -11,10 +11,15 @@
 #   mp_eform_cfg2     formation_energy_per_atom = -2.0 eV/atom          shared 2            500
 #   mp_combo_pp       band gap 1/3 eV + e_above_hull 0 + requires O    per-property 5/2/2  500
 #   mp_combo_shared   same conditions                                  shared 3            500
+#   mp_combo_pp_hi    same conditions                                  per-property 7/4/4  500
+#
+# Guidance sweep: mp_{bg,ehull,chemsys,eform}_cfg<S> runs that set at shared guidance S
+# (band gap 200 per target; the others 500, except the original mp_ehull_cfg2 at 1000).
 #
 # Env: ZATOM_CKPT (checkpoint to evaluate), NGPU (default 4), SETS (subset of the names above),
 #      NPT_SCALE (divide every set size by this; tests), EXTRA_ARGS (extra generate args; tests),
-#      SET_PREFIX (prefix for the output set dirs; tests, so they never mark the real sets done).
+#      SET_PREFIX (prefix for the output set dirs; tests, so they never mark the real sets done),
+#      DRY_RUN=1 (print each set's run_eval_resumable.sh arguments as "DRY ..."; run nothing).
 set -u
 REPO=${REPO:-/global/u1/g/gautama/projects/zatom}; NGPU=${NGPU:-4}; NPT_SCALE=${NPT_SCALE:-1}
 export GEN=zatom ZATOM_CKPT REPO
@@ -25,16 +30,20 @@ COMBO="--cond e_above_hull=0 --cond required_elements=O"
 run_set() {  # run_set <gpu> <set>
   local gpu=$1 set=$2 guid targets npt args
   case $set in
-    mp_bg_cfg5)      guid=5; npt=200;  targets="0.5 1.0 2.0 3.0 4.0"; args="" ;;
     mp_ehull_cfg2)   guid=2; npt=1000; targets=nan; args="--cond e_above_hull=0" ;;
-    mp_chemsys_cfg2) guid=2; npt=500;  targets=nan; args="--cond chemical_system=Li-Mn-O" ;;
-    mp_eform_cfg2)   guid=2; npt=500;  targets=nan; args="--cond formation_energy_per_atom=-2.0" ;;
     mp_combo_pp)     guid=1; npt=250;  targets="1.0 3.0"
                      args="$COMBO --guidance band_gap=5 --guidance e_above_hull=2 --guidance required_elements=2" ;;
+    mp_combo_pp_hi)  guid=1; npt=250;  targets="1.0 3.0"
+                     args="$COMBO --guidance band_gap=7 --guidance e_above_hull=4 --guidance required_elements=4" ;;
     mp_combo_shared) guid=3; npt=250;  targets="1.0 3.0"; args="$COMBO" ;;
+    mp_bg_cfg[0-9]*)      guid=${set#mp_bg_cfg};      npt=200; targets="0.5 1.0 2.0 3.0 4.0"; args="" ;;
+    mp_ehull_cfg[0-9]*)   guid=${set#mp_ehull_cfg};   npt=500; targets=nan; args="--cond e_above_hull=0" ;;
+    mp_chemsys_cfg[0-9]*) guid=${set#mp_chemsys_cfg}; npt=500; targets=nan; args="--cond chemical_system=Li-Mn-O" ;;
+    mp_eform_cfg[0-9]*)   guid=${set#mp_eform_cfg};   npt=500; targets=nan; args="--cond formation_energy_per_atom=-2.0" ;;
     *) log "unknown set $set"; return 1 ;;
   esac
   npt=$(( npt / NPT_SCALE )); [ $npt -lt 1 ] && npt=1
+  if [ "${DRY_RUN:-0}" = 1 ]; then echo "DRY ${SET_PREFIX:-}$set $guid $npt $targets | $BASE $args"; return 0; fi
   log "gpu $gpu: $set start"
   CUDA_VISIBLE_DEVICES=$gpu ZATOM_ARGS="$BASE $args" \
     bash $REPO/scripts/eval_bandgap/run_eval_resumable.sh ${SET_PREFIX:-}$set $guid $npt $targets \

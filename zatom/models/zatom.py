@@ -1338,21 +1338,74 @@ class Zatom(LightningModule):
         Returns:
             A tuple containing the sampled modalities and the original batch.
         """
-        sample_is_periodic = torch.isin(dataset_index, self.periodic_datasets)
+        dense_batch, token_mask, sample_lengths = self.build_sampling_batch(
+            num_nodes_bincount, spacegroups_bincount, batch_size, dataset_index, dataset_idx
+        )
+        use_cfg = self._sampling_uses_cfg()
+        if band_gap is not None:
+            dense_batch["band_gap"] = band_gap.to(device=self.device, dtype=torch.float32)
+        # Conditions go to the sampler, which raises on any property the model does not have
+        conditions = {
+            name: value.to(device=self.device, dtype=torch.float32)
+            for name, value in (conditions or {}).items()
+        }
 
-        # Sample random lengths from distribution: (B, 1)
-        sample_lengths = torch.multinomial(
-            num_nodes_bincount.float(),
-            batch_size,
-            replacement=True,
-        ).to(self.device)
+        # Sample modalities
+        sampled_x_1, _ = self.model.sample(
+            dense_batch,
+            steps=steps,
+            cfg_scale=cfg_scale,
+            use_cfg=use_cfg and (isinstance(cfg_scale, dict) or cfg_scale != 0.0),
+            conditions=conditions,
+            excluded_elements=excluded_elements,
+        )
 
-        # Create dataset_idx tensor
-        # NOTE 0 -> null class within model, while 0 -> MP20 elsewhere, so increment by 1 (for classifier-free guidance or CFG)
-        use_cfg = (
+        return self.decode_samples(sampled_x_1, token_mask, sample_lengths)
+
+    def _sampling_uses_cfg(self) -> bool:
+        """Whether the model was trained with condition dropout (so the null class exists)."""
+        return (
             self.model.class_dropout_prob > 0
             or getattr(getattr(self.model, "band_gap_embedder", None), "dropout_prob", 0) > 0
         )
+
+    def build_sampling_batch(
+        self,
+        num_nodes_bincount: torch.Tensor,
+        spacegroups_bincount: torch.Tensor | None,
+        batch_size: int,
+        dataset_index: int = 0,
+        dataset_idx: int = 0,
+        sample_lengths: torch.Tensor | None = None,
+    ) -> Tuple[TensorDict, torch.Tensor, torch.Tensor]:
+        """Build the padded placeholder batch `TFT.sample` starts from (shared with GRPO rollouts).
+
+        Args:
+            num_nodes_bincount: Bincount of structure sizes to draw lengths from.
+            spacegroups_bincount: Optional bincount of space groups.
+            batch_size: Number of structures.
+            dataset_index: The ID index of the dataset to sample from.
+            dataset_idx: The type index (0=Periodic, 1=Non-Periodic) of the dataset.
+            sample_lengths: Optional (B,) atom counts to use instead of drawing them.
+
+        Returns:
+            (dense_batch, token_mask, sample_lengths).
+        """
+        sample_is_periodic = torch.isin(dataset_index, self.periodic_datasets)
+
+        # Sample random lengths from distribution: (B, 1)
+        if sample_lengths is None:
+            sample_lengths = torch.multinomial(
+                num_nodes_bincount.float(),
+                batch_size,
+                replacement=True,
+            ).to(self.device)
+        else:
+            sample_lengths = sample_lengths.to(self.device)
+
+        # Create dataset_idx tensor
+        # NOTE 0 -> null class within model, while 0 -> MP20 elsewhere, so increment by 1 (for classifier-free guidance or CFG)
+        use_cfg = self._sampling_uses_cfg()
         dataset_idx = torch.full(
             (batch_size,),
             dataset_idx + int(use_cfg),
@@ -1449,24 +1502,12 @@ class Zatom(LightningModule):
             device=self.device,
         )
 
-        if band_gap is not None:
-            dense_batch["band_gap"] = band_gap.to(device=self.device, dtype=torch.float32)
-        # Conditions go to the sampler, which raises on any property the model does not have
-        conditions = {
-            name: value.to(device=self.device, dtype=torch.float32)
-            for name, value in (conditions or {}).items()
-        }
+        return dense_batch, token_mask, sample_lengths
 
-        # Sample modalities
-        sampled_x_1, _ = self.model.sample(
-            dense_batch,
-            steps=steps,
-            cfg_scale=cfg_scale,
-            use_cfg=use_cfg and (isinstance(cfg_scale, dict) or cfg_scale != 0.0),
-            conditions=conditions,
-            excluded_elements=excluded_elements,
-        )
-
+    def decode_samples(
+        self, sampled_x_1: TensorDict, token_mask: torch.Tensor, sample_lengths: torch.Tensor
+    ) -> Tuple[Dict[str, torch.Tensor], Dict[str, torch.Tensor]]:
+        """Strip padding from sampled modalities (the tail of `sample_and_decode`)."""
         # Collect final sample modalities and remove padding (to convert to PyG format)
         out = {
             "atom_types": sampled_x_1["atom_types"].argmax(-1)[token_mask],

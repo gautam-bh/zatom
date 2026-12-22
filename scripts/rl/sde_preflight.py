@@ -37,6 +37,7 @@ def main():
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--a", type=float, nargs="+", default=[0.3, 0.7, 1.0])
     p.add_argument("--steps", type=int, default=100)
+    p.add_argument("--skip-eval", action="store_true", help="only the SDE arms (eval arm already done)")
     args = p.parse_args()
 
     from train_grpo import _load_generate_module
@@ -51,7 +52,7 @@ def main():
     scorer = Scorer(args.worker_root, backends=("structure",))
     work = Path(args.out).parent / "preflight_cifs"
     results = {}
-    for name in ["eval"] + [f"sde_a{a}" for a in args.a]:
+    for name in ([] if args.skip_eval else ["eval"]) + [f"sde_a{a}" for a in args.a]:
         torch.manual_seed(0)
         structs = []
         for _ in range(args.n // args.batch):

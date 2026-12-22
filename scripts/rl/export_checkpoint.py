@@ -12,6 +12,10 @@ import sys
 
 import torch
 
+# Checkpoints pickle objects from this repo's zatom; without this the container's older
+# installed zatom gets imported on unpickling and fails (AttributeError: LabelEmbedder)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
 
 def main():
     p = argparse.ArgumentParser()

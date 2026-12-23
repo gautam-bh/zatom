@@ -70,6 +70,7 @@ class GRPOConfig:
     novelty_factor: float = 0.65
     num_nodes: Sequence[int] | None = None  # bincount of structure sizes; None = model's matbench
     labels_csv: str = "data/mp_20/raw/all.csv"
+    init_state: str = ""  # earlier run's rl_state.pt: policy weights only (fresh counters/optimizer)
 
 
 def should_continue(iteration: int, train_seconds: float, cfg: "GRPOConfig", world: int = 1) -> bool:
@@ -202,6 +203,14 @@ class GRPOTrainer:
 
     def _load(self):
         if not self._state_path().exists():
+            if self.cfg.init_state:
+                # Follow-up run: start the policy from an earlier run's weights. The reference
+                # model was copied from the base checkpoint before this, so KL stays to epoch 13.
+                prev = torch.load(self.cfg.init_state, map_location="cpu", weights_only=False)
+                self.model.load_state_dict(prev["model"])
+                if self.rank == 0:
+                    print(f"initialised policy from {self.cfg.init_state} (iteration {prev.get('iteration')})",
+                          flush=True)
             return
         state = torch.load(self._state_path(), map_location="cpu", weights_only=False)
         self.model.load_state_dict(state["model"])

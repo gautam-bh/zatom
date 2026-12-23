@@ -176,3 +176,27 @@ def test_micro_batched_update_gives_the_same_gradient(model, tmp_path):
         tr._update([(ro, A)])
         grads.append(torch.cat([p.grad.flatten() for p in m.model.parameters() if p.grad is not None]).clone())
     torch.testing.assert_close(grads[1], grads[0], rtol=1e-3, atol=1e-6)
+
+
+def test_init_state_starts_from_earlier_weights_with_fresh_counters(model, tmp_path):
+    """Follow-up run: policy initialised from an earlier run's rl_state.pt, reference model
+    still the base checkpoint, iteration/time/optimizer fresh; own state wins on requeue."""
+    m = copy.deepcopy(model)
+    GRPOTrainer(m, StubScorer(), _cfg(tmp_path / "r1", max_iters=1)).run()
+    prev = torch.load(tmp_path / "r1" / "run" / "rl_state.pt", weights_only=False)
+
+    base = copy.deepcopy(model)
+    tr = GRPOTrainer(base, StubScorer(), _cfg(tmp_path / "r2", max_iters=2,
+                                              init_state=str(tmp_path / "r1" / "run" / "rl_state.pt")))
+    assert tr.iteration == 0 and tr.train_seconds == 0.0 and not tr.optimizer.state_dict()["state"]
+    for k, v in prev["model"].items():
+        torch.testing.assert_close(base.state_dict()[k], v)
+    ref_sd = tr.ref.state_dict()
+    for k, v in model.model.state_dict().items():  # reference = untouched base weights
+        torch.testing.assert_close(ref_sd[k], v)
+    assert any(not torch.equal(ref_sd[k], tr.policy.state_dict()[k]) for k in ref_sd)
+
+    tr.run()  # own state now exists: a requeued start resumes it, not the init state
+    tr2 = GRPOTrainer(copy.deepcopy(model), StubScorer(), _cfg(tmp_path / "r2", max_iters=3,
+                                                               init_state=str(tmp_path / "r1" / "run" / "rl_state.pt")))
+    assert tr2.iteration == 2
